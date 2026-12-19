@@ -19,6 +19,14 @@ fn row(kind: &'static str, title: String, subtitle: &str, payload: String) -> Co
 /// is always offered for plain text so anything typed can leave the
 /// launcher in one tap.
 pub fn quick_actions(raw: &str) -> Vec<ComputedRow> {
+    quick_actions_lang(raw, "en")
+}
+
+/// [`quick_actions`] with titles and subtitles in `lang` ("ru" for
+/// Russian, anything else English). Detection accepts both languages
+/// regardless of the UI language.
+pub fn quick_actions_lang(raw: &str, lang: &str) -> Vec<ComputedRow> {
+    let ru = lang == "ru";
     let query = raw.trim();
     let mut rows = Vec::new();
     if query.is_empty() {
@@ -28,31 +36,61 @@ pub fn quick_actions(raw: &str) -> Vec<ComputedRow> {
     if let Some(phone) = as_phone(query) {
         rows.push(row(
             "call",
-            format!("Позвонить {phone}"),
-            "Телефон",
+            if ru {
+                format!("Позвонить {phone}")
+            } else {
+                format!("Call {phone}")
+            },
+            if ru { "Телефон" } else { "Phone" },
             phone.clone(),
         ));
-        rows.push(row("sms", format!("Написать {phone}"), "Сообщение", phone));
+        rows.push(row(
+            "sms",
+            if ru {
+                format!("Написать {phone}")
+            } else {
+                format!("Message {phone}")
+            },
+            if ru { "Сообщение" } else { "Message" },
+            phone,
+        ));
         return rows;
     }
     if is_email(query) {
         rows.push(row(
             "email",
-            format!("Письмо на {query}"),
-            "Почта",
+            if ru {
+                format!("Письмо на {query}")
+            } else {
+                format!("Email {query}")
+            },
+            if ru { "Почта" } else { "Email" },
             query.to_string(),
         ));
         return rows;
     }
     if let Some(url) = as_url(query) {
-        rows.push(row("url", format!("Открыть {url}"), "Ссылка", url));
+        rows.push(row(
+            "url",
+            if ru {
+                format!("Открыть {url}")
+            } else {
+                format!("Open {url}")
+            },
+            if ru { "Ссылка" } else { "Link" },
+            url,
+        ));
         return rows;
     }
     if let Some((hour, minute)) = as_time(query) {
         rows.push(row(
             "alarm",
-            format!("Будильник на {hour:02}:{minute:02}"),
-            "Часы",
+            if ru {
+                format!("Будильник на {hour:02}:{minute:02}")
+            } else {
+                format!("Alarm at {hour:02}:{minute:02}")
+            },
+            if ru { "Часы" } else { "Clock" },
             format!("{hour}:{minute}"),
         ));
         return rows;
@@ -60,8 +98,12 @@ pub fn quick_actions(raw: &str) -> Vec<ComputedRow> {
     if let Some(seconds) = as_duration(query) {
         rows.push(row(
             "timer",
-            format!("Таймер на {}", human_duration(seconds)),
-            "Часы",
+            if ru {
+                format!("Таймер на {}", human_duration(seconds, true))
+            } else {
+                format!("Timer for {}", human_duration(seconds, false))
+            },
+            if ru { "Часы" } else { "Clock" },
             seconds.to_string(),
         ));
         return rows;
@@ -73,8 +115,16 @@ pub fn quick_actions(raw: &str) -> Vec<ComputedRow> {
     if !looks_computed && query.chars().count() >= 2 {
         rows.push(row(
             "web",
-            format!("Найти в вебе: {query}"),
-            "Веб-поиск",
+            if ru {
+                format!("Найти в вебе: {query}")
+            } else {
+                format!("Search the web: {query}")
+            },
+            if ru {
+                "Веб-поиск"
+            } else {
+                "Web search"
+            },
             query.to_string(),
         ));
     }
@@ -211,13 +261,23 @@ fn as_duration(query: &str) -> Option<u64> {
     }
 }
 
-fn human_duration(seconds: u64) -> String {
+fn human_duration(seconds: u64, ru: bool) -> String {
     if seconds.is_multiple_of(3600) {
-        format!("{} ч", seconds / 3600)
+        if ru {
+            format!("{} ч", seconds / 3600)
+        } else {
+            format!("{} h", seconds / 3600)
+        }
     } else if seconds.is_multiple_of(60) {
-        format!("{} мин", seconds / 60)
-    } else {
+        if ru {
+            format!("{} мин", seconds / 60)
+        } else {
+            format!("{} min", seconds / 60)
+        }
+    } else if ru {
         format!("{seconds} сек")
+    } else {
+        format!("{seconds} s")
     }
 }
 
@@ -261,6 +321,26 @@ mod tests {
         // Calculations and conversions do not get a web row.
         assert!(kinds("2+2*3").is_empty());
         assert!(kinds("5 km").is_empty());
+    }
+
+    #[test]
+    fn titles_follow_ui_language() {
+        assert_eq!(
+            quick_actions_lang("example.com", "en")[0].title,
+            "Open https://example.com"
+        );
+        assert_eq!(
+            quick_actions_lang("example.com", "ru")[0].subtitle,
+            "Ссылка"
+        );
+        assert_eq!(
+            quick_actions_lang("timer 90s", "en")[0].title,
+            "Timer for 90 s"
+        );
+        assert_eq!(
+            quick_actions_lang("таймер 5 минут", "ru")[0].title,
+            "Таймер на 5 мин"
+        );
     }
 
     #[test]

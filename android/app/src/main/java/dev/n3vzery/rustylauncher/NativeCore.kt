@@ -57,10 +57,10 @@ object NativeCore {
      * Calculator, conversion and quick-action rows for [query] as
      * tab-separated lines "kind, title, subtitle, payload", or null.
      */
-    fun compute(query: String): String? {
+    fun compute(query: String, language: String): String? {
         if (!available) return null
         return try {
-            nativeCompute(query)
+            nativeCompute(query, language)
         } catch (error: UnsatisfiedLinkError) {
             null
         }
@@ -130,7 +130,7 @@ object NativeCore {
     ): IntArray?
 
     @JvmStatic
-    private external fun nativeCompute(query: String): String?
+    private external fun nativeCompute(query: String, language: String): String?
 
     @JvmStatic
     private external fun nativeStateOp(

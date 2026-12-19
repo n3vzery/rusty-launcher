@@ -56,7 +56,7 @@ class WidgetsPanel(
         container.removeAllViews()
         if (store.widgets.isEmpty()) {
             container.addView(TextView(activity).apply {
-                text = "Виджетов пока нет. Нажмите «Добавить виджет» выше."
+                text = activity.getString(R.string.widgets_empty)
                 textSize = 15f
                 setTextColor(Color.argb(200, 255, 255, 255))
                 gravity = Gravity.CENTER
@@ -105,7 +105,7 @@ class WidgetsPanel(
         }
         card.addView(hostView)
         val label = info.loadLabel(activity.packageManager)
-        card.contentDescription = "Виджет $label"
+        card.contentDescription = activity.getString(R.string.widget_desc, label)
         card.setOnLongClickListener {
             showWidgetMenu(record, info)
             true
@@ -117,14 +117,14 @@ class WidgetsPanel(
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         for (height in HEIGHTS) {
             if (height != record.heightDp) {
-                actions.add("Высота $height dp" to {
+                actions.add(activity.getString(R.string.widget_height, height) to {
                     store.op("set_widget_height", record.id.toString(), height.toString())
                     rebuild()
                 })
             }
         }
         if (info.configure != null) {
-            actions.add("Настроить" to {
+            actions.add(activity.getString(R.string.widget_configure) to {
                 try {
                     host.startAppWidgetConfigureActivityForResult(
                         activity,
@@ -134,11 +134,11 @@ class WidgetsPanel(
                         null,
                     )
                 } catch (error: Exception) {
-                    toast("Не удалось открыть настройки виджета")
+                    toast(activity.getString(R.string.widget_configure_failed))
                 }
             })
         }
-        actions.add("Убрать виджет" to {
+        actions.add(activity.getString(R.string.widget_remove) to {
             try {
                 host.deleteAppWidgetId(record.id)
             } catch (ignored: Exception) {
@@ -162,7 +162,7 @@ class WidgetsPanel(
             emptyList()
         }.sortedBy { it.loadLabel(activity.packageManager).lowercase() }
         if (providers.isEmpty()) {
-            toast("Виджеты не найдены")
+            toast(activity.getString(R.string.widgets_none_found))
             return
         }
         val labels = providers.map { info ->
@@ -176,7 +176,7 @@ class WidgetsPanel(
             "${info.loadLabel(activity.packageManager)} · $app"
         }
         AlertDialog.Builder(activity)
-            .setTitle("Добавить виджет")
+            .setTitle(R.string.widgets_add)
             .setItems(labels.toTypedArray()) { _, which ->
                 beginAdd(providers[which])
             }
@@ -187,7 +187,7 @@ class WidgetsPanel(
         val widgetId = try {
             host.allocateAppWidgetId()
         } catch (error: Exception) {
-            toast("Не удалось создать виджет")
+            toast(activity.getString(R.string.widget_create_failed))
             return
         }
         pendingWidgetId = widgetId
@@ -211,7 +211,7 @@ class WidgetsPanel(
             activity.startActivityForResult(intent, REQUEST_BIND)
         } catch (error: Exception) {
             cancelPending()
-            toast("Не удалось запросить разрешение на виджет")
+            toast(activity.getString(R.string.widget_bind_failed))
         }
     }
 
@@ -270,7 +270,7 @@ class WidgetsPanel(
                     configureOrFinish()
                 } else {
                     cancelPending()
-                    toast("Виджет не добавлен")
+                    toast(activity.getString(R.string.widget_not_added))
                 }
                 true
             }
@@ -279,7 +279,7 @@ class WidgetsPanel(
                     finishAdd()
                 } else {
                     cancelPending()
-                    toast("Виджет не добавлен")
+                    toast(activity.getString(R.string.widget_not_added))
                 }
                 true
             }

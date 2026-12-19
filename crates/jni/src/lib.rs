@@ -170,14 +170,19 @@ pub extern "system" fn Java_dev_n3vzery_rustylauncher_NativeCore_nativeCompute(
     mut env: JNIEnv,
     _class: JClass,
     query: JString,
+    language: JString,
 ) -> jstring {
     let result = catch_unwind(AssertUnwindSafe(|| {
         let query: String = match env.get_string(&query) {
             Ok(s) => s.into(),
             Err(_) => return std::ptr::null_mut(),
         };
+        let language: String = env
+            .get_string(&language)
+            .map(|s| s.into())
+            .unwrap_or_else(|_| "en".to_string());
         let mut out = String::new();
-        for row in rusty_launcher_core::calc::compute_query(&query) {
+        for row in rusty_launcher_core::calc::compute_query_lang(&query, &language) {
             out.push_str(&format!(
                 "{}\t{}\t{}\t{}\n",
                 row.kind,

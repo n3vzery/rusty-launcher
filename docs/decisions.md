@@ -17,3 +17,7 @@ Rationale: Lawnchair alone is about a million lines of Launcher3 with system-pri
 ## 2026-12-20: Rust maximalism and performance budget
 
 User instruction: everything that can be written in Rust must be in Rust; the launcher must be maximally fast and consume little. Kotlin keeps only direct Android platform glue: Activity, Views, PackageManager, intents, drawable loading, opaque persistence IO, JNI declarations. All logic, state models, serialization, filtering, ranking, calculator, conversion, and quick-action detection live in the Rust core behind coarse JNI calls. Budgets: no icon decode or file IO on the main thread, bounded icon cache, wallpaper downscaled and paused when hidden, sub-millisecond search for hundreds of apps.
+
+## 2026-12-20: full-clone goal and license rule
+
+User instruction: build a full clone of the best-of hybrid, with a roadmap. License rule: MIT or Apache-2.0 sources may be ported directly to Rust with attribution kept; GPL or closed sources stay clean-room behavior-only, spec team describes behavior, implementation team never opens their source. Our code stays MIT. The parity checklist and phase order live in docs/roadmap.md.

@@ -87,6 +87,8 @@ pub fn default_settings() -> BTreeMap<String, String> {
     settings.insert("favorites_rows".to_string(), "2".to_string());
     settings.insert("icon_pack".to_string(), String::new());
     settings.insert("badges_enabled".to_string(), "0".to_string());
+    settings.insert("language".to_string(), "en".to_string());
+    settings.insert("clock_seconds".to_string(), "1".to_string());
     settings
 }
 
@@ -331,6 +333,45 @@ impl LauncherState {
         self.dock[slot] = key.to_string();
     }
 
+    /// Drop an item onto the favorites list at `index`: reorder when it
+    /// is already a favorite, insert when it comes from the dock (its
+    /// dock slot clears) or from anywhere else. Index clamps to the
+    /// end, so dropping past the last icon appends.
+    pub fn drop_on_favorites(&mut self, key: &str, index: usize) {
+        if key.is_empty() {
+            return;
+        }
+        for slot in self.dock.iter_mut() {
+            if slot == key {
+                slot.clear();
+            }
+        }
+        if let Some(pos) = self.favorites.iter().position(|k| k == key) {
+            self.favorites.remove(pos);
+        }
+        let target = index.min(self.favorites.len());
+        self.favorites.insert(target, key.to_string());
+    }
+
+    /// Drop an item onto a dock slot. A displaced occupant moves to
+    /// favorites so a drop never silently unpins an app; dropping a
+    /// dock app onto another slot swaps the two.
+    pub fn drop_on_dock(&mut self, key: &str, slot: usize) {
+        if key.is_empty() || slot >= DOCK_SLOTS {
+            return;
+        }
+        if let Some(from) = self.dock.iter().position(|k| k == key) {
+            self.dock.swap(from, slot);
+            return;
+        }
+        let displaced = self.dock[slot].clone();
+        self.favorites.retain(|k| k != key);
+        self.dock[slot] = key.to_string();
+        if !displaced.is_empty() && !self.favorites.contains(&displaced) {
+            self.favorites.push(displaced);
+        }
+    }
+
     pub fn set_setting(&mut self, key: &str, value: &str) {
         self.settings.insert(key.to_string(), value.to_string());
     }
@@ -423,6 +464,8 @@ impl LauncherState {
             "rename_tag" => self.rename_tag(arg1, arg2),
             "toggle_tag" => self.toggle_tag(arg1, arg2),
             "set_dock" => self.set_dock(arg1.parse().unwrap_or(usize::MAX), arg2),
+            "drop_fav" => self.drop_on_favorites(arg1, arg2.parse().unwrap_or(usize::MAX)),
+            "drop_dock" => self.drop_on_dock(arg1, arg2.parse().unwrap_or(usize::MAX)),
             "set_setting" => self.set_setting(arg1, arg2),
             "reset_favorites" => self.reset_favorites(),
             "reset_tags" => self.reset_tags(),
@@ -629,6 +672,39 @@ mod tests {
         assert_eq!(parsed.widgets.len(), 1);
         parsed.apply_op("add_widget", "0", "bad\n100");
         assert_eq!(parsed.widgets.len(), 1);
+    }
+
+    #[test]
+    fn drag_drop_between_favorites_and_dock() {
+        let mut state = LauncherState::default();
+        for key in ["a", "b", "c"] {
+            state.toggle_favorite(key);
+        }
+        state.set_dock(0, "phone");
+        // Reorder inside favorites.
+        state.drop_on_favorites("c", 0);
+        assert_eq!(state.favorites, vec!["c", "a", "b"]);
+        // Favorite onto an occupied dock slot: occupant is preserved
+        // in favorites, dropped app leaves favorites.
+        state.drop_on_dock("a", 0);
+        assert_eq!(state.dock[0], "a");
+        assert_eq!(state.favorites, vec!["c", "b", "phone"]);
+        // Dock app back to favorites clears its slot.
+        state.drop_on_favorites("a", 1);
+        assert_eq!(state.dock[0], "");
+        assert_eq!(state.favorites, vec!["c", "a", "b", "phone"]);
+        // Dock to dock swaps, out-of-range drops are ignored.
+        state.set_dock(1, "cam");
+        state.set_dock(3, "web");
+        state.drop_on_dock("cam", 3);
+        assert_eq!(state.dock[1], "web");
+        assert_eq!(state.dock[3], "cam");
+        state.drop_on_dock("cam", 99);
+        assert_eq!(state.dock[3], "cam");
+        state.apply_op("drop_fav", "phone", "0");
+        assert_eq!(state.favorites[0], "phone");
+        assert_eq!(state.setting("language"), "en");
+        assert_eq!(state.setting("clock_seconds"), "1");
     }
 
     #[test]

@@ -20,6 +20,7 @@
         android:alpha="0.35" />
 
     <LinearLayout
+        android:id="@+id/root_content"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:descendantFocusability="beforeDescendants"
@@ -72,7 +73,7 @@
             android:shadowDy="2"
             android:shadowRadius="6"
             android:textColor="#FFFFFF"
-            android:textSize="64sp"
+            android:textSize="54sp"
             android:textStyle="bold" />
 
         <TextView
@@ -135,21 +136,6 @@
             android:layout_weight="1"
             android:orientation="vertical">
 
-            <TextView
-                android:id="@+id/favorites_label"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:layout_marginBottom="4dp"
-                android:paddingStart="4dp"
-                android:shadowColor="#000000"
-                android:shadowDx="0"
-                android:shadowDy="1"
-                android:shadowRadius="4"
-                android:text="@string/favorites"
-                android:textColor="#CCFFFFFF"
-                android:textSize="13sp"
-                android:textStyle="bold" />
 
             <GridView
                 android:id="@+id/favorites"
@@ -157,6 +143,8 @@
                 android:layout_height="wrap_content"
                 android:horizontalSpacing="8dp"
                 android:numColumns="4"
+                android:listSelector="@android:color/transparent"
+                android:drawSelectorOnTop="false"
                 android:scrollbars="none"
                 android:verticalSpacing="12dp" />
 
@@ -229,8 +217,10 @@
             android:horizontalSpacing="8dp"
             android:numColumns="4"
             android:paddingBottom="24dp"
+            android:listSelector="@android:color/transparent"
+            android:drawSelectorOnTop="false"
             android:scrollbars="none"
-            android:verticalSpacing="16dp"
+            android:verticalSpacing="12dp"
             android:visibility="gone" />
 
         <LinearLayout

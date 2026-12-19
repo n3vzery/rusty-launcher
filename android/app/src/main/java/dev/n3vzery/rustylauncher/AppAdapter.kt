@@ -49,6 +49,7 @@ class AppAdapter(private val context: Context) : BaseAdapter() {
             view = buildItemView()
             val iconFrame = view.getChildAt(0) as FrameLayout
             holder = Holder(
+                iconFrame,
                 iconFrame.getChildAt(0) as ImageView,
                 iconFrame.getChildAt(1) as TextView,
                 view.getChildAt(1) as TextView,
@@ -61,8 +62,21 @@ class AppAdapter(private val context: Context) : BaseAdapter() {
 
         val app = apps[position]
         val density = context.resources.displayMetrics.density
-        val iconPx = (iconSizeDp * density).toInt()
+        fun dp(value: Int): Int = (value * density).toInt()
+        val iconPx = dp(iconSizeDp)
+        // Fixed cell geometry: every cell is exactly the same height
+        // whether its label takes one line or two, so mixed rows keep
+        // one rhythm and icons never sit at different heights.
+        view.layoutParams = android.widget.AbsListView.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(cellHeightDp()),
+        )
+        holder.iconFrame.layoutParams = LinearLayout.LayoutParams(iconPx, iconPx)
         holder.icon.layoutParams = FrameLayout.LayoutParams(iconPx, iconPx)
+        holder.label.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            if (showLabels) dp(LABEL_HEIGHT_DP) else 0,
+        ).apply { topMargin = if (showLabels) dp(4) else 0 }
         IconLoader.load(context, app, holder.icon)
         val badgeCount = badgeCounts[app.packageName] ?: 0
         if (badgeCount > 0) {
@@ -110,27 +124,49 @@ class AppAdapter(private val context: Context) : BaseAdapter() {
         val label = TextView(context).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(LABEL_HEIGHT_DP),
             ).apply { topMargin = dp(4) }
-            gravity = Gravity.CENTER
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
+            includeFontPadding = false
             textSize = 12f
             setTextColor(Color.WHITE)
             setShadowLayer(4f, 0f, 1f, Color.BLACK)
         }
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            // No square pressed highlight: transparent background and
+            // a subtle scale press instead of a rectangular selector.
+            setBackgroundColor(Color.TRANSPARENT)
             setPadding(dp(4), dp(8), dp(4), dp(8))
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN ->
+                        view.animate().scaleX(0.94f).scaleY(0.94f).setDuration(90).start()
+                    android.view.MotionEvent.ACTION_UP,
+                    android.view.MotionEvent.ACTION_CANCEL ->
+                        view.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                }
+                false
+            }
             addView(iconFrame)
             addView(label)
         }
     }
 
+    /** Fixed cell height in dp for the current icon size and labels. */
+    fun cellHeightDp(): Int =
+        iconSizeDp + CELL_PADDING_DP + if (showLabels) LABEL_HEIGHT_DP + 4 else 0
+
     private class Holder(
+        val iconFrame: FrameLayout,
         val icon: ImageView,
         val badge: TextView,
         val label: TextView,
     )
 }
+
+private const val LABEL_HEIGHT_DP = 34
+private const val CELL_PADDING_DP = 16

@@ -13,7 +13,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Point
 import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
@@ -27,6 +29,7 @@ import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.text.format.DateFormat
+import android.view.DragEvent
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -39,6 +42,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.concurrent.Executors
 
@@ -51,6 +55,7 @@ import java.util.concurrent.Executors
  */
 class MainActivity : Activity() {
 
+    private lateinit var rootContent: View
     private lateinit var prefs: SharedPreferences
     private lateinit var store: StateStore
     private lateinit var homeBanner: View
@@ -61,7 +66,6 @@ class MainActivity : Activity() {
     private lateinit var chipsRow: LinearLayout
     private lateinit var computedBox: LinearLayout
     private lateinit var homeSection: View
-    private lateinit var favoritesLabel: TextView
     private lateinit var favoritesGrid: GridView
     private lateinit var appsGrid: GridView
     private lateinit var dockRow: LinearLayout
@@ -86,13 +90,21 @@ class MainActivity : Activity() {
     private val clockHandler = Handler(Looper.getMainLooper())
     private var touchDownY = 0f
     private var touchDownX = 0f
+    private var drawerAtTopAtDown = false
+    private var surfaceGeneration = 0
+    private var appliedLanguage = "en"
 
     private val clockTick = object : Runnable {
         override fun run() {
             updateClock()
             val now = System.currentTimeMillis()
-            clockHandler.postDelayed(this, 60_000L - (now % 60_000L) + 50L)
+            val period = if (store.settingBool("clock_seconds")) 1_000L else 60_000L
+            clockHandler.postDelayed(this, period - (now % period) + 30L)
         }
+    }
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleHelper.wrap(newBase))
     }
 
     private val packageReceiver = object : BroadcastReceiver() {
@@ -104,7 +116,10 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        rootContent = findViewById(R.id.root_content)
+        applyWindowInsets()
         prefs = getSharedPreferences(StateStore.PREFS, Context.MODE_PRIVATE)
+        appliedLanguage = LocaleHelper.effectiveLanguage(this)
         store = StateStore(this)
 
         homeBanner = findViewById(R.id.home_banner)
@@ -115,7 +130,6 @@ class MainActivity : Activity() {
         chipsRow = findViewById(R.id.chips)
         computedBox = findViewById(R.id.computed)
         homeSection = findViewById(R.id.home_section)
-        favoritesLabel = findViewById(R.id.favorites_label)
         favoritesGrid = findViewById(R.id.favorites)
         appsGrid = findViewById(R.id.apps)
         dockRow = findViewById(R.id.dock)
@@ -147,24 +161,28 @@ class MainActivity : Activity() {
         appsGrid.setOnItemClickListener { _, _, position, _ ->
             itemClick(appsAdapter, position)
         }
-        val itemLongClick = { adapter: AppAdapter, position: Int ->
-            adapter.current().getOrNull(position)?.let { showAppMenu(it) }
+        // Long-press on home favorites lifts and drags, no menu: the
+        // context menu lives in the drawer, where order is fixed.
+        favoritesGrid.setOnItemLongClickListener { _, view, position, _ ->
+            val app = favoritesAdapter.current().getOrNull(position)
+            if (app != null) startIconDrag(view, app)
             true
         }
-        favoritesGrid.setOnItemLongClickListener { _, _, position, _ ->
-            itemLongClick(favoritesAdapter, position)
+        appsGrid.setOnItemLongClickListener { _, view, position, _ ->
+            val app = appsAdapter.current().getOrNull(position)
+            if (app != null) {
+                liftIcon(view)
+                view.postDelayed({ showAppMenu(app) }, 140)
+            }
+            true
         }
-        appsGrid.setOnItemLongClickListener { _, _, position, _ ->
-            itemLongClick(appsAdapter, position)
-        }
+        favoritesGrid.setOnDragListener { _, event -> onIconDrag(event, favoritesGrid) }
+        dockRow.setOnDragListener { _, event -> onIconDrag(event, dockRow) }
 
         findViewById<Button>(R.id.home_button).setOnClickListener { requestDefaultHome() }
         clockView.setOnClickListener { openClockApp() }
         dateView.setOnClickListener { openCalendarApp() }
-        findViewById<View>(R.id.home_spacer).setOnLongClickListener {
-            startActivity(Intent(this, SettingsActivity::class.java))
-            true
-        }
+        installEmptyHomeLongPress(findViewById(R.id.home_spacer))
 
         searchField.setOnFocusChangeListener { _, hasFocus ->
             if (hasFocus && !searchMode) setSearchMode(true, focusKeyboard = true)
@@ -221,6 +239,10 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (LocaleHelper.effectiveLanguage(this) != appliedLanguage) {
+            recreate()
+            return
+        }
         store.reload()
         applySettings()
         buildChips()
@@ -267,92 +289,287 @@ class MainActivity : Activity() {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (!searchMode) {
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    touchDownY = event.y
-                    touchDownX = event.x
-                }
-                MotionEvent.ACTION_UP -> {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                touchDownY = event.y
+                touchDownX = event.x
+                drawerAtTopAtDown = searchMode && isDrawerAtTop()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                // Finger-following close: pulling down from the top of
+                // the drawer drags the surface with the finger.
+                if (searchMode && drawerAtTopAtDown && !widgetsMode) {
                     val dy = event.y - touchDownY
                     val dx = event.x - touchDownX
-                    val vertical = kotlin.math.abs(dy) > dp(110) &&
-                        kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.5f
-                    val horizontal = kotlin.math.abs(dx) > dp(110) &&
-                        kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f
-                    when {
-                        // Swipe left opens the widgets panel, swipe
-                        // right closes it. Vertical swipes keep their
-                        // phase 1 meaning: down search, up drawer.
-                        horizontal && dx < 0 && !widgetsMode -> setWidgetsMode(true)
-                        horizontal && dx > 0 && widgetsMode -> setWidgetsMode(false)
-                        vertical && !widgetsMode && dy > 0 ->
-                            setSearchMode(true, focusKeyboard = true)
-                        vertical && !widgetsMode ->
-                            setSearchMode(true, focusKeyboard = false)
+                    if (dy > 0 && dy > kotlin.math.abs(dx)) {
+                        val shift = (dy * 0.55f).coerceAtMost(dp(220).toFloat())
+                        appsGrid.translationY = shift
+                        chipsScroll.translationY = shift
+                        computedBox.translationY = shift
+                        val fade = 1f - (shift / dp(360).toFloat()).coerceIn(0f, 0.6f)
+                        appsGrid.alpha = fade
+                        chipsScroll.alpha = fade
                     }
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val dy = event.y - touchDownY
+                val dx = event.x - touchDownX
+                val vertical = kotlin.math.abs(dy) > dp(90) &&
+                    kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.5f
+                val horizontal = kotlin.math.abs(dx) > dp(90) &&
+                    kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f
+                when {
+                    // Drawer: the same swipe that opened it, reversed,
+                    // closes it when the grid is at the top.
+                    searchMode && vertical && dy > 0 && drawerAtTopAtDown ->
+                        setSearchMode(false, focusKeyboard = false)
+                    searchMode -> resetDrawerTransform()
+                    horizontal && dx < 0 && !widgetsMode && !searchMode -> setWidgetsMode(true)
+                    horizontal && dx > 0 && widgetsMode -> setWidgetsMode(false)
+                    // Home: swipe up opens the drawer. Swipe down does
+                    // nothing, search opens from its field.
+                    vertical && !widgetsMode && dy < 0 ->
+                        setSearchMode(true, focusKeyboard = false)
+                }
+                if (searchMode && event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    resetDrawerTransform()
                 }
             }
         }
         return super.dispatchTouchEvent(event)
     }
 
+    private fun isDrawerAtTop(): Boolean {
+        if (appsGrid.firstVisiblePosition != 0) return false
+        val first = appsGrid.getChildAt(0) ?: return true
+        return first.top >= appsGrid.paddingTop - dp(4)
+    }
+
+    private fun resetDrawerTransform() {
+        for (view in listOf(appsGrid, chipsScroll, computedBox)) {
+            view.animate().translationY(0f).alpha(1f).setDuration(160).start()
+        }
+    }
+
+    private fun animateIn(view: View, fromX: Float, fromY: Float) {
+        view.animate().cancel()
+        view.alpha = 0f
+        view.translationX = fromX
+        view.translationY = fromY
+        view.animate().alpha(1f).translationX(0f).translationY(0f)
+            .setDuration(210).start()
+    }
+
+    private fun animateOut(view: View, toX: Float, toY: Float, generation: Int) {
+        view.animate().cancel()
+        view.animate().alpha(0f).translationX(toX).translationY(toY)
+            .setDuration(180)
+            .withEndAction {
+                if (generation == surfaceGeneration) {
+                    view.visibility = View.GONE
+                    view.alpha = 1f
+                    view.translationX = 0f
+                    view.translationY = 0f
+                }
+            }
+            .start()
+    }
+
+    private fun animateHomeIn() {
+        for ((index, view) in listOf(clockView, dateView, homeSection, dockRow)
+            .withIndex()) {
+            if (view.visibility != View.VISIBLE) continue
+            view.animate().cancel()
+            view.alpha = 0f
+            view.translationY = dp(14).toFloat()
+            view.scaleX = 0.985f
+            view.scaleY = 0.985f
+            view.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+                .setStartDelay(index * 25L).setDuration(210).start()
+        }
+    }
+
+    private fun liftIcon(view: View) {
+        view.animate().cancel()
+        view.elevation = dp(10).toFloat()
+        view.animate().scaleX(1.14f).scaleY(1.14f).setDuration(130)
+            .withEndAction {
+                view.animate().scaleX(1f).scaleY(1f).setDuration(150)
+                    .withEndAction { view.elevation = 0f }
+                    .start()
+            }
+            .start()
+    }
+
+    /** Drag shadow scaled up a little, like the icon was picked up. */
+    private class LiftShadow(view: View) : View.DragShadowBuilder(view) {
+        override fun onProvideShadowMetrics(outShadowSize: Point, outShadowTouchPoint: Point) {
+            val width = (view.width * 1.15f).toInt().coerceAtLeast(1)
+            val height = (view.height * 1.15f).toInt().coerceAtLeast(1)
+            outShadowSize.set(width, height)
+            outShadowTouchPoint.set(width / 2, height / 2)
+        }
+
+        override fun onDrawShadow(canvas: Canvas) {
+            canvas.scale(1.15f, 1.15f)
+            view.draw(canvas)
+        }
+    }
+
+    private fun startIconDrag(view: View, app: AppInfo) {
+        liftIcon(view)
+        val clip = ClipData.newPlainText("app-key", app.key)
+        view.startDragAndDrop(clip, LiftShadow(view), app.key, 0)
+    }
+
+    /**
+     * Drop handling for favorites and Dock. The Rust state model owns
+     * reorder and move semantics; here we only turn drop coordinates
+     * into a target index or slot.
+     */
+    private fun onIconDrag(event: DragEvent, target: View): Boolean {
+        val key = event.localState as? String ?: return false
+        return when (event.action) {
+            DragEvent.ACTION_DRAG_STARTED -> true
+            DragEvent.ACTION_DROP -> {
+                if (target === dockRow) {
+                    val slot = dockSlotAt(event.x)
+                    store.op("drop_dock", key, slot.toString())
+                } else {
+                    store.op("drop_fav", key, favoriteIndexAt(event.x, event.y).toString())
+                }
+                afterStateChange()
+                true
+            }
+            DragEvent.ACTION_DRAG_ENDED -> true
+            else -> true
+        }
+    }
+
+    private fun dockSlotAt(x: Float): Int {
+        val width = dockRow.width.coerceAtLeast(1)
+        return (x / width * StateStore.DOCK_SLOTS).toInt()
+            .coerceIn(0, StateStore.DOCK_SLOTS - 1)
+    }
+
+    private fun favoriteIndexAt(x: Float, y: Float): Int {
+        val columns = store.settingInt("columns").coerceIn(3, 6)
+        val cellWidth = (favoritesGrid.width.coerceAtLeast(1) / columns).coerceAtLeast(1)
+        val cellHeight = dp(favoritesAdapter.cellHeightDp()) + dp(12)
+        val column = (x / cellWidth).toInt().coerceIn(0, columns - 1)
+        val row = (y / cellHeight.coerceAtLeast(1)).toInt().coerceAtLeast(0)
+        return row * columns + column
+    }
+
     private fun setWidgetsMode(open: Boolean) {
         widgetsMode = open
-        widgetsSection.visibility = if (open) View.VISIBLE else View.GONE
-        val homeVisibility = if (open) View.GONE else View.VISIBLE
-        clockView.visibility = homeVisibility
-        dateView.visibility = homeVisibility
-        searchField.visibility = homeVisibility
-        homeSection.visibility = homeVisibility
-        dockRow.visibility = if (open || !store.settingBool("dock_enabled")) {
-            View.GONE
-        } else {
-            View.VISIBLE
-        }
+        val generation = ++surfaceGeneration
+        val homeViews = listOf(clockView, dateView, searchField, homeSection)
         if (open) {
+            widgetsSection.visibility = View.VISIBLE
+            animateIn(widgetsSection, dp(72).toFloat(), 0f)
+            for (view in homeViews) animateOut(view, -dp(48).toFloat(), 0f, generation)
+            dockRow.visibility = View.GONE
             hideKeyboard()
             widgetsPanel.rebuild()
         } else {
+            animateOut(widgetsSection, dp(72).toFloat(), 0f, generation)
+            for (view in homeViews) {
+                view.visibility = View.VISIBLE
+                view.alpha = 1f
+                view.translationX = 0f
+            }
+            dockRow.visibility = if (store.settingBool("dock_enabled")) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
             refreshHome()
+            animateHomeIn()
         }
     }
 
     private fun resetToHome() {
         searchField.text.clear()
-        if (widgetsMode) setWidgetsMode(false)
+        if (widgetsMode) {
+            widgetsMode = false
+            widgetsSection.animate().cancel()
+            widgetsSection.visibility = View.GONE
+            widgetsSection.alpha = 1f
+            widgetsSection.translationX = 0f
+            for (view in listOf(clockView, dateView, searchField, homeSection)) {
+                view.animate().cancel()
+                view.visibility = View.VISIBLE
+                view.alpha = 1f
+                view.translationX = 0f
+            }
+            dockRow.visibility = if (store.settingBool("dock_enabled")) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+        }
         setSearchMode(false, focusKeyboard = false)
         refreshHome()
     }
 
     private fun setSearchMode(open: Boolean, focusKeyboard: Boolean) {
-        if (open && widgetsMode) setWidgetsMode(false)
-        searchMode = open
-        searchField.visibility = View.VISIBLE
-        val homeVisibility = if (open) View.GONE else View.VISIBLE
-        clockView.visibility = homeVisibility
-        dateView.visibility = homeVisibility
-        homeSection.visibility = homeVisibility
-        dockRow.visibility = if (open || !store.settingBool("dock_enabled")) {
-            View.GONE
-        } else {
-            View.VISIBLE
+        if (open && widgetsMode) {
+            widgetsMode = false
+            widgetsSection.animate().cancel()
+            widgetsSection.visibility = View.GONE
+            widgetsSection.alpha = 1f
+            widgetsSection.translationX = 0f
+            for (view in listOf(clockView, dateView, searchField, homeSection)) {
+                view.animate().cancel()
+                view.visibility = View.VISIBLE
+                view.alpha = 1f
+                view.translationX = 0f
+            }
         }
-        chipsScroll.visibility = if (open) View.VISIBLE else View.GONE
-        appsGrid.visibility = if (open) View.VISIBLE else View.GONE
-        if (!open) {
-            computedBox.visibility = View.GONE
-            filter = FILTER_ALL
-            buildChips()
-            searchField.clearFocus()
-            hideKeyboard()
-        } else {
+        val wasOpen = searchMode
+        searchMode = open
+        val generation = ++surfaceGeneration
+        searchField.visibility = View.VISIBLE
+        if (open) {
+            for (view in listOf(clockView, dateView, homeSection)) {
+                animateOut(view, 0f, -dp(36).toFloat(), generation)
+            }
+            dockRow.visibility = View.GONE
+            chipsScroll.visibility = View.VISIBLE
+            appsGrid.visibility = View.VISIBLE
+            computedBox.translationY = 0f
+            computedBox.alpha = 1f
+            if (!wasOpen) {
+                animateIn(chipsScroll, 0f, dp(64).toFloat())
+                animateIn(appsGrid, 0f, dp(88).toFloat())
+            }
             applyFilter(searchField.text.toString())
             if (focusKeyboard) {
                 searchField.requestFocus()
                 val input = getSystemService(InputMethodManager::class.java)
                 input?.showSoftInput(searchField, InputMethodManager.SHOW_IMPLICIT)
             }
+        } else {
+            computedBox.visibility = View.GONE
+            animateOut(chipsScroll, 0f, dp(56).toFloat(), generation)
+            animateOut(appsGrid, 0f, dp(80).toFloat(), generation)
+            for (view in listOf(clockView, dateView, homeSection)) {
+                view.visibility = View.VISIBLE
+                view.alpha = 1f
+                view.translationY = 0f
+            }
+            dockRow.visibility = if (store.settingBool("dock_enabled")) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+            filter = FILTER_ALL
+            buildChips()
+            searchField.clearFocus()
+            hideKeyboard()
+            if (wasOpen) animateHomeIn()
         }
     }
 
@@ -403,7 +620,7 @@ class MainActivity : Activity() {
             try {
                 startActivity(Intent(Settings.ACTION_SETTINGS))
             } catch (ignored: Exception) {
-                Toast.makeText(this, "Не удалось открыть настройки", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, R.string.error_open_settings, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -428,15 +645,77 @@ class MainActivity : Activity() {
 
     private fun updateClock() {
         val now = Date()
-        clockView.text = DateFormat.getTimeFormat(this).format(now)
-        dateView.text = DateFormat.getLongDateFormat(this).format(now)
+        val locale = LocaleHelper.locale(this)
+        clockView.text = if (store.settingBool("clock_seconds")) {
+            val pattern = if (DateFormat.is24HourFormat(this)) "HH:mm:ss" else "h:mm:ss a"
+            SimpleDateFormat(pattern, locale).format(now)
+        } else {
+            DateFormat.getTimeFormat(this).format(now)
+        }
+        dateView.text = java.text.DateFormat
+            .getDateInstance(java.text.DateFormat.LONG, locale)
+            .format(now)
+    }
+
+    /** Keep the dock above the system navigation bar on every device. */
+    private fun applyWindowInsets() {
+        rootContent.setOnApplyWindowInsetsListener { view, insets ->
+            @Suppress("DEPRECATION")
+            val top = insets.systemWindowInsetTop
+            @Suppress("DEPRECATION")
+            val bottom = insets.systemWindowInsetBottom
+            @Suppress("DEPRECATION")
+            val left = insets.systemWindowInsetLeft
+            @Suppress("DEPRECATION")
+            val right = insets.systemWindowInsetRight
+            view.setPadding(
+                dp(16) + left,
+                maxOf(dp(48), top + dp(12)),
+                dp(16) + right,
+                dp(16) + bottom,
+            )
+            insets
+        }
+        rootContent.requestApplyInsets()
+    }
+
+    /**
+     * Long-press on empty home space opens settings after about
+     * 800 ms, longer than the system default so swipes and icon
+     * drags never trigger it. Movement cancels the timer.
+     */
+    private fun installEmptyHomeLongPress(spacer: View) {
+        val openSettings = Runnable {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+        var downX = 0f
+        var downY = 0f
+        spacer.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    view.postDelayed(openSettings, 800)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (kotlin.math.abs(event.x - downX) > dp(14) ||
+                        kotlin.math.abs(event.y - downY) > dp(14)
+                    ) {
+                        view.removeCallbacks(openSettings)
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    view.removeCallbacks(openSettings)
+            }
+            false
+        }
     }
 
     private fun openClockApp() {
         try {
             startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS))
         } catch (error: Exception) {
-            Toast.makeText(this, "Часы не найдены", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.error_clock_not_found, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -448,7 +727,7 @@ class MainActivity : Activity() {
                 .build()
             startActivity(Intent(Intent.ACTION_VIEW, uri))
         } catch (error: Exception) {
-            Toast.makeText(this, "Календарь не найден", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.error_calendar_not_found, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -597,7 +876,7 @@ class MainActivity : Activity() {
             recordLaunch(app)
             resetToHome()
         } catch (error: Exception) {
-            Toast.makeText(this, "Не удалось открыть ${app.displayLabel}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.error_open_app, app.displayLabel), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -626,16 +905,20 @@ class MainActivity : Activity() {
             adapter.notifyDataSetChanged()
         }
         scrimView.alpha = store.settingInt("scrim").coerceIn(0, 80) / 100f
-        dockRow.visibility = if (!searchMode && store.settingBool("dock_enabled")) {
+        dockRow.visibility = if (!searchMode && !widgetsMode &&
+            store.settingBool("dock_enabled")) {
             View.VISIBLE
         } else {
             View.GONE
         }
         val rows = store.settingInt("favorites_rows").coerceIn(1, 2)
-        val cellHeight = iconSize + if (showLabels) 44 else 16
+        val cellHeight = favoritesAdapter.cellHeightDp()
         favoritesGrid.layoutParams = favoritesGrid.layoutParams.apply {
-            height = dp(rows * cellHeight)
+            height = dp(rows * cellHeight + (rows - 1) * 12)
         }
+        updateClock()
+        clockHandler.removeCallbacks(clockTick)
+        clockHandler.post(clockTick)
     }
 
     // -- Home: favorites and dock ------------------------------------------
@@ -657,7 +940,6 @@ class MainActivity : Activity() {
                 .take(capacity - favorites.size)
             favorites + frequent
         }
-        favoritesLabel.visibility = if (shown.isEmpty()) View.GONE else View.VISIBLE
         favoritesGrid.visibility = if (shown.isEmpty()) View.GONE else View.VISIBLE
         favoritesAdapter.submit(shown)
         buildDock(byKey)
@@ -667,11 +949,31 @@ class MainActivity : Activity() {
         dockRow.removeAllViews()
         for (slot in 0 until StateStore.DOCK_SLOTS) {
             val app = byKey[store.dock.getOrElse(slot) { "" }]
+            val iconSize = store.settingInt("icon_size").coerceIn(40, 72)
+            val showLabels = store.settingBool("show_labels")
             val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                setPadding(dp(4), dp(2), dp(4), dp(2))
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                // Fixed Dock cell height, same for one-line and
+                // two-line names, so the Dock never changes rhythm.
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    dp(iconSize + 16 + if (showLabels) 20 else 0),
+                    1f,
+                )
+                setBackgroundColor(Color.TRANSPARENT)
+                setPadding(dp(4), dp(6), dp(4), dp(6))
+                setOnTouchListener { view, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN ->
+                            view.animate().scaleX(0.94f).scaleY(0.94f)
+                                .setDuration(90).start()
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                            view.animate().scaleX(1f).scaleY(1f)
+                                .setDuration(120).start()
+                    }
+                    false
+                }
             }
             val icon = ImageView(this).apply {
                 val size = dp(store.settingInt("icon_size").coerceIn(40, 72))
@@ -701,8 +1003,14 @@ class MainActivity : Activity() {
                 addView(badge)
             }
             val label = TextView(this).apply {
-                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(16),
+                ).apply { topMargin = dp(4) }
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
                 maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                includeFontPadding = false
                 textSize = 11f
                 setTextColor(Color.WHITE)
                 setShadowLayer(4f, 0f, 1f, Color.BLACK)
@@ -723,12 +1031,18 @@ class MainActivity : Activity() {
                 cell.contentDescription = app.displayLabel
                 cell.setOnClickListener { launchApp(app) }
             } else {
-                label.text = "Добавить"
-                cell.contentDescription = "Пустой слот дока"
+                label.text = getString(R.string.dock_add)
+                cell.contentDescription = getString(R.string.dock_empty_slot)
                 cell.setOnClickListener { pickDockApp(slot) }
             }
             cell.setOnLongClickListener {
-                showDockMenu(slot, app)
+                // Long-press lifts and drags, like Favorites. The
+                // menu remains for empty slots and in the drawer.
+                if (app != null) {
+                    startIconDrag(cell, app)
+                } else {
+                    showDockMenu(slot, null)
+                }
                 true
             }
             cell.addView(iconFrame)
@@ -740,7 +1054,7 @@ class MainActivity : Activity() {
     private fun pickDockApp(slot: Int) {
         val candidates = visibleApps().sortedBy { it.displayLabel.lowercase() }
         AlertDialog.Builder(this)
-            .setTitle("Приложение для дока")
+            .setTitle(R.string.dock_pick_title)
             .setItems(candidates.map { it.displayLabel }.toTypedArray()) { _, which ->
                 store.op("set_dock", slot.toString(), candidates[which].key)
                 refreshHome()
@@ -750,16 +1064,16 @@ class MainActivity : Activity() {
 
     private fun showDockMenu(slot: Int, app: AppInfo?) {
         val actions = mutableListOf<Pair<String, () -> Unit>>()
-        actions.add("Заменить" to { pickDockApp(slot) })
+        actions.add(getString(R.string.dock_replace) to { pickDockApp(slot) })
         if (app != null) {
-            actions.add("Убрать из дока" to {
+            actions.add(getString(R.string.dock_remove) to {
                 store.op("set_dock", slot.toString(), "")
                 refreshHome()
             })
-            actions.add("Меню приложения" to { showAppMenu(app) })
+            actions.add(getString(R.string.dock_app_menu) to { showAppMenu(app) })
         }
         AlertDialog.Builder(this)
-            .setTitle(app?.displayLabel ?: "Док")
+            .setTitle(app?.displayLabel ?: getString(R.string.dock_title))
             .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
                 actions[which].second()
             }
@@ -856,11 +1170,14 @@ class MainActivity : Activity() {
 
     private fun buildChips() {
         chipsRow.removeAllViews()
-        val chips = mutableListOf(FILTER_ALL to "Все", FILTER_FAVORITES to "Избранное")
+        val chips = mutableListOf(
+            FILTER_ALL to getString(R.string.chip_all),
+            FILTER_FAVORITES to getString(R.string.chip_favorites),
+        )
         for ((tag, _) in store.tags) {
             chips.add((FILTER_TAG_PREFIX + tag) to "#$tag")
         }
-        chips.add(FILTER_HIDDEN to "Скрытые")
+        chips.add(FILTER_HIDDEN to getString(R.string.chip_hidden))
         for ((value, label) in chips) {
             val chip = Button(this).apply {
                 text = label
@@ -897,7 +1214,7 @@ class MainActivity : Activity() {
             computedBox.visibility = View.GONE
             return
         }
-        val computedText = NativeCore.compute(query)
+        val computedText = NativeCore.compute(query, LocaleHelper.effectiveLanguage(this))
         val computedRows = computedText?.split("\n")?.filter { it.isNotEmpty() }
             ?.mapNotNull { line ->
                 val parts = line.split("\t")
@@ -973,7 +1290,7 @@ class MainActivity : Activity() {
                     if (entry == null || !Shortcuts.start(this, entry)) {
                         Toast.makeText(
                             this,
-                            "Не удалось открыть ярлык",
+                            getString(R.string.error_open_shortcut),
                             Toast.LENGTH_SHORT,
                         ).show()
                     } else {
@@ -985,7 +1302,7 @@ class MainActivity : Activity() {
                 "calc", "conv" -> {
                     val clipboard = getSystemService(ClipboardManager::class.java)
                     clipboard?.setPrimaryClip(ClipData.newPlainText("result", row.payload))
-                    Toast.makeText(this, "Скопировано: ${row.payload}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.copied, row.payload), Toast.LENGTH_SHORT).show()
                 }
                 "call" -> startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${row.payload}")))
                 "sms" -> startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${row.payload}")))
@@ -1010,7 +1327,7 @@ class MainActivity : Activity() {
                 )
             }
         } catch (error: Exception) {
-            Toast.makeText(this, "Не удалось выполнить действие", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.error_action_failed, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1027,38 +1344,38 @@ class MainActivity : Activity() {
                     recordLaunch(app)
                     resetToHome()
                 } else {
-                    Toast.makeText(this, "Не удалось открыть ярлык", Toast.LENGTH_SHORT)
+                    Toast.makeText(this, getString(R.string.error_open_shortcut), Toast.LENGTH_SHORT)
                         .show()
                 }
             })
         }
         actions.add(
-            (if (isFavorite) "Убрать из избранного" else "В избранное") to {
+            (if (isFavorite) getString(R.string.menu_remove_favorite) else getString(R.string.menu_add_favorite)) to {
                 store.op("toggle_fav", app.key)
                 afterStateChange()
             },
         )
         if (isFavorite) {
-            actions.add("Избранное: левее" to {
+            actions.add(getString(R.string.menu_favorite_left) to {
                 store.op("move_fav", app.key, "-1")
                 afterStateChange()
             })
-            actions.add("Избранное: правее" to {
+            actions.add(getString(R.string.menu_favorite_right) to {
                 store.op("move_fav", app.key, "1")
                 afterStateChange()
             })
         }
-        actions.add("Теги" to { showTagEditor(app) })
-        actions.add("Переименовать" to { showRename(app) })
-        actions.add("В док" to { pickDockSlotFor(app) })
+        actions.add(getString(R.string.menu_tags) to { showTagEditor(app) })
+        actions.add(getString(R.string.menu_rename) to { showRename(app) })
+        actions.add(getString(R.string.menu_add_to_dock) to { pickDockSlotFor(app) })
         actions.add(
-            (if (isHidden) "Показать" else "Скрыть") to {
+            (if (isHidden) getString(R.string.menu_show) else getString(R.string.menu_hide)) to {
                 store.op("toggle_hidden", app.key)
                 afterStateChange()
             },
         )
-        actions.add("О приложении" to { openAppInfo(app) })
-        actions.add("Удалить" to { uninstallApp(app) })
+        actions.add(getString(R.string.menu_app_info) to { openAppInfo(app) })
+        actions.add(getString(R.string.menu_uninstall) to { uninstallApp(app) })
         AlertDialog.Builder(this)
             .setTitle(app.displayLabel)
             .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
@@ -1083,29 +1400,29 @@ class MainActivity : Activity() {
         val assigned = store.assignments[app.key]?.toSet() ?: emptySet()
         val checked = tagNames.map { it in assigned }.toBooleanArray()
         AlertDialog.Builder(this)
-            .setTitle("Теги: ${app.displayLabel}")
+            .setTitle(getString(R.string.tags_title, app.displayLabel))
             .setMultiChoiceItems(tagNames.toTypedArray(), checked) { _, which, _ ->
                 store.op("toggle_tag", app.key, tagNames[which])
                 afterStateChange()
             }
-            .setNeutralButton("Новый тег") { _, _ -> showCreateTag(app) }
-            .setPositiveButton("Готово", null)
+            .setNeutralButton(R.string.tag_new) { _, _ -> showCreateTag(app) }
+            .setPositiveButton(R.string.done, null)
             .show()
     }
 
     private fun showCreateTag(app: AppInfo) {
-        val input = EditText(this).apply { hint = "Название тега" }
+        val input = EditText(this).apply { hint = getString(R.string.tag_name_hint) }
         AlertDialog.Builder(this)
-            .setTitle("Новый тег")
+            .setTitle(R.string.tag_new)
             .setView(input)
-            .setPositiveButton("Создать") { _, _ ->
+            .setPositiveButton(R.string.create) { _, _ ->
                 val name = input.text.toString().trim()
                 if (name.isNotEmpty()) {
                     store.op("toggle_tag", app.key, name)
                     afterStateChange()
                 }
             }
-            .setNegativeButton("Отмена", null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
@@ -1116,24 +1433,28 @@ class MainActivity : Activity() {
             setSelection(text.length)
         }
         AlertDialog.Builder(this)
-            .setTitle("Название")
-            .setMessage("Пустое поле вернёт исходное название")
+            .setTitle(R.string.rename_title)
+            .setMessage(R.string.rename_message)
             .setView(input)
-            .setPositiveButton("Сохранить") { _, _ ->
+            .setPositiveButton(R.string.save) { _, _ ->
                 store.op("rename", app.key, input.text.toString())
                 afterStateChange()
             }
-            .setNegativeButton("Отмена", null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
     private fun pickDockSlotFor(app: AppInfo) {
         val labels = (0 until StateStore.DOCK_SLOTS).map { slot ->
             val current = apps.firstOrNull { it.key == store.dock.getOrElse(slot) { "" } }
-            "Слот ${slot + 1}: ${current?.displayLabel ?: "пустой"}"
+            getString(
+                R.string.dock_slot_label,
+                slot + 1,
+                current?.displayLabel ?: getString(R.string.dock_slot_empty),
+            )
         }
         AlertDialog.Builder(this)
-            .setTitle("В док: ${app.displayLabel}")
+            .setTitle(getString(R.string.dock_add_title, app.displayLabel))
             .setItems(labels.toTypedArray()) { _, which ->
                 store.op("set_dock", which.toString(), app.key)
                 afterStateChange()
@@ -1149,7 +1470,7 @@ class MainActivity : Activity() {
         try {
             startActivity(intent)
         } catch (error: Exception) {
-            Toast.makeText(this, "Не удалось открыть информацию", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.error_open_info, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1159,7 +1480,7 @@ class MainActivity : Activity() {
                 Intent(Intent.ACTION_DELETE, Uri.fromParts("package", app.packageName, null)),
             )
         } catch (error: Exception) {
-            Toast.makeText(this, "Не удалось удалить", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.error_uninstall, Toast.LENGTH_SHORT).show()
         }
     }
 

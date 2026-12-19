@@ -32,6 +32,10 @@ class SettingsActivity : Activity() {
     private lateinit var store: StateStore
     private lateinit var root: LinearLayout
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleHelper.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences(StateStore.PREFS, Context.MODE_PRIVATE)
@@ -40,63 +44,70 @@ class SettingsActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(56), dp(20), dp(32))
         }
-        setContentView(ScrollView(this).apply { addView(root) })
+        val scroll = ScrollView(this).apply { addView(root) }
+        scroll.setOnApplyWindowInsetsListener { _, insets ->
+            @Suppress("DEPRECATION")
+            val bottom = insets.systemWindowInsetBottom
+            @Suppress("DEPRECATION")
+            val top = insets.systemWindowInsetTop
+            root.setPadding(dp(20), maxOf(dp(56), top + dp(16)), dp(20), dp(32) + bottom)
+            insets
+        }
+        setContentView(scroll)
         build()
     }
 
     private fun build() {
         root.removeAllViews()
-        title("Настройки Rusty Launcher")
+        title(getString(R.string.settings_title))
 
-        section("Домашний экран")
-        switchRow("Док", "dock_enabled")
-        seekRow("Строк избранного", "favorites_rows", 1, 2)
-        seekRow("Затемнение поверх обоев, %", "scrim", 0, 80)
-        button("Выбрать анимированные обои") { pickWallpaper() }
-        button("Убрать обои") {
+        section(getString(R.string.section_home))
+        languageRow()
+        switchRow(getString(R.string.setting_dock), "dock_enabled")
+        switchRow(getString(R.string.setting_clock_seconds), "clock_seconds")
+        seekRow(getString(R.string.setting_favorites_rows), "favorites_rows", 1, 2)
+        seekRow(getString(R.string.setting_scrim), "scrim", 0, 80)
+        button(getString(R.string.wallpaper_pick)) { pickWallpaper() }
+        button(getString(R.string.wallpaper_remove)) {
             prefs.edit().remove(StateStore.KEY_WALLPAPER_URI).apply()
-            toast("Обои убраны")
+            toast(getString(R.string.wallpaper_removed))
         }
 
-        section("Сетка и иконки")
-        seekRow("Колонок", "columns", 3, 6)
-        seekRow("Размер иконок, dp", "icon_size", 40, 72)
-        switchRow("Подписи под иконками", "show_labels")
+        section(getString(R.string.section_grid_icons))
+        seekRow(getString(R.string.setting_columns), "columns", 3, 6)
+        seekRow(getString(R.string.setting_icon_size), "icon_size", 40, 72)
+        switchRow(getString(R.string.setting_show_labels), "show_labels")
         val currentPack = store.setting("icon_pack")
         note(
             if (currentPack.isEmpty()) {
-                "Пакет иконок: системные иконки."
+                getString(R.string.icon_pack_system_note)
             } else {
-                "Пакет иконок: $currentPack"
+                getString(R.string.icon_pack_note, currentPack)
             },
         )
-        button("Выбрать пакет иконок") { pickIconPack() }
+        button(getString(R.string.icon_pack_pick)) { pickIconPack() }
 
-        section("Виджеты и бейджи")
-        note("Виджеты: свайп влево на домашнем экране открывает панель, " +
-            "свайп вправо или Назад закрывает. Долгое нажатие на виджет: " +
-            "высота, настройки, убрать.")
-        switchRow("Бейджи уведомлений на иконках", "badges_enabled")
-        note("Бейджи считают только количество уведомлений по приложениям. " +
-            "Содержимое не читается, не хранится и никуда не отправляется. " +
-            "Нужен доступ к уведомлениям в системных настройках.")
-        button("Доступ к уведомлениям") {
+        section(getString(R.string.section_widgets_badges))
+        note(getString(R.string.widgets_note))
+        switchRow(getString(R.string.setting_badges), "badges_enabled")
+        note(getString(R.string.badges_note))
+        button(getString(R.string.notification_access)) {
             try {
                 startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             } catch (error: Exception) {
-                toast("Не удалось открыть настройки доступа")
+                toast(getString(R.string.error_notification_access))
             }
         }
 
-        section("Теги")
+        section(getString(R.string.section_tags))
         if (store.tags.isEmpty()) {
-            note("Тегов пока нет. Долгое нажатие на приложение, пункт «Теги».")
+            note(getString(R.string.tags_empty_note))
         }
         for ((tag, count) in store.tags) {
             row("$tag ($count)") {
-                buttonInRow("Переименовать") { renameTag(tag) }
-                buttonInRow("Удалить") {
-                    confirm("Удалить тег «$tag»?") {
+                buttonInRow(getString(R.string.menu_rename)) { renameTag(tag) }
+                buttonInRow(getString(R.string.menu_delete)) {
+                    confirm(getString(R.string.tag_delete_confirm, tag)) {
                         store.op("delete_tag", tag)
                         build()
                     }
@@ -104,35 +115,35 @@ class SettingsActivity : Activity() {
             }
         }
 
-        section("Скрытые приложения")
+        section(getString(R.string.section_hidden))
         val hiddenApps = loadAppsByKey().filterKeys { it in store.hidden }
         if (hiddenApps.isEmpty()) {
-            note("Скрытых приложений нет.")
+            note(getString(R.string.hidden_empty_note))
         }
         for ((key, label) in hiddenApps.entries.sortedBy { it.value.lowercase() }) {
             row(label) {
-                buttonInRow("Показать") {
+                buttonInRow(getString(R.string.menu_show)) {
                     store.op("toggle_hidden", key)
                     build()
                 }
             }
         }
 
-        section("Сбросы")
-        button("Сбросить избранное и док") {
-            confirm("Избранное и док будут очищены.") {
+        section(getString(R.string.section_resets))
+        button(getString(R.string.reset_favorites_dock)) {
+            confirm(getString(R.string.reset_favorites_dock_confirm)) {
                 store.op("reset_favorites")
                 build()
             }
         }
-        button("Сбросить теги") {
-            confirm("Все теги и назначения будут удалены.") {
+        button(getString(R.string.reset_tags)) {
+            confirm(getString(R.string.reset_tags_confirm)) {
                 store.op("reset_tags")
                 build()
             }
         }
-        button("Сбросить статистику запусков") {
-            confirm("Частота и свежесть запусков будут забыты.") {
+        button(getString(R.string.reset_usage)) {
+            confirm(getString(R.string.reset_usage_confirm)) {
                 val editor = prefs.edit()
                 for (key in prefs.all.keys) {
                     if (key.startsWith("count:") || key.startsWith("last:")) {
@@ -140,27 +151,45 @@ class SettingsActivity : Activity() {
                     }
                 }
                 editor.apply()
-                toast("Статистика сброшена")
+                toast(getString(R.string.usage_reset_done))
             }
         }
-        button("Полный сброс") {
-            confirm("Все настройки, избранное, теги и скрытые вернутся к исходным.") {
+        button(getString(R.string.reset_all)) {
+            confirm(getString(R.string.reset_all_confirm)) {
                 store.op("reset_all")
-                build()
+                prefs.edit().putString(LocaleHelper.PREF_LANGUAGE, "en").apply()
+                recreate()
             }
         }
 
-        section("О программе")
-        val core = NativeCore.version() ?: "Rust-ядро недоступно, работает Kotlin-фолбэк"
-        note(
-            "Rusty Launcher 0.3.0\n$core\n\n" +
-                "Поиск, калькулятор, конвертер, теги и избранное считает Rust-ядро, " +
-                "оболочка на нативных Android Views. Анимированные обои и русский " +
-                "поиск с транслитерацией и неправильной раскладкой.\n\n" +
-                "Вдохновлено лучшими лаунчерами класса Lawnchair, Kvaesitso и " +
-                "Niagara, реализовано clean-room методом по описанию поведения, " +
-                "без чужого кода. Лицензия MIT.",
+        section(getString(R.string.section_about))
+        val core = NativeCore.version() ?: getString(R.string.core_unavailable)
+        note(getString(R.string.about_text, "0.4.0", core))
+    }
+
+    private fun languageRow() {
+        val values = listOf("system", "en", "ru")
+        val labels = listOf(
+            getString(R.string.language_system),
+            getString(R.string.language_english),
+            getString(R.string.language_russian),
         )
+        val current = store.setting("language").ifEmpty { "en" }
+        row(getString(R.string.setting_language)) {
+            buttonInRow(labels[values.indexOf(current).coerceAtLeast(0)]) {
+                AlertDialog.Builder(this@SettingsActivity)
+                    .setTitle(R.string.setting_language)
+                    .setItems(labels.toTypedArray()) { _, which ->
+                        val value = values[which]
+                        store.op("set_setting", "language", value)
+                        prefs.edit()
+                            .putString(LocaleHelper.PREF_LANGUAGE, value)
+                            .apply()
+                        recreate()
+                    }
+                    .show()
+            }
+        }
     }
 
     // -- Controls ---------------------------------------------------------
@@ -274,8 +303,8 @@ class SettingsActivity : Activity() {
     private fun confirm(message: String, onYes: () -> Unit) {
         AlertDialog.Builder(this)
             .setMessage(message)
-            .setPositiveButton("Да") { _, _ -> onYes() }
-            .setNegativeButton("Отмена", null)
+            .setPositiveButton(R.string.yes) { _, _ -> onYes() }
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
@@ -285,13 +314,13 @@ class SettingsActivity : Activity() {
             setSelection(text.length)
         }
         AlertDialog.Builder(this)
-            .setTitle("Переименовать тег")
+            .setTitle(R.string.tag_rename_title)
             .setView(input)
-            .setPositiveButton("Сохранить") { _, _ ->
+            .setPositiveButton(R.string.save) { _, _ ->
                 store.op("rename_tag", tag, input.text.toString())
                 build()
             }
-            .setNegativeButton("Отмена", null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
@@ -307,17 +336,17 @@ class SettingsActivity : Activity() {
 
     private fun pickIconPack() {
         val packs = IconPacks.discover(this)
-        val labels = listOf("Системные иконки") + packs.map { it.label }
+        val labels = listOf(getString(R.string.icon_pack_system)) + packs.map { it.label }
         AlertDialog.Builder(this)
-            .setTitle("Пакет иконок")
+            .setTitle(R.string.icon_pack_pick)
             .setItems(labels.toTypedArray()) { _, which ->
                 val pack = if (which == 0) "" else packs[which - 1].packageName
                 store.op("set_setting", "icon_pack", pack)
                 toast(
                     if (pack.isEmpty()) {
-                        "Системные иконки"
+                        getString(R.string.icon_pack_system)
                     } else {
-                        "Пакет иконок: ${packs[which - 1].label}"
+                        getString(R.string.icon_pack_note, packs[which - 1].label)
                     },
                 )
                 build()
@@ -357,7 +386,7 @@ class SettingsActivity : Activity() {
             // may not survive a reboot there.
         }
         prefs.edit().putString(StateStore.KEY_WALLPAPER_URI, uri.toString()).apply()
-        toast("Обои установлены")
+        toast(getString(R.string.wallpaper_set))
     }
 
     private fun toast(text: String) {

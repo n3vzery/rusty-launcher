@@ -23,6 +23,13 @@ pub struct ComputedRow {
 /// Evaluate everything computable about a query: calculator result,
 /// unit conversions, and quick actions, in display order.
 pub fn compute_query(raw: &str) -> Vec<ComputedRow> {
+    compute_query_lang(raw, "en")
+}
+
+/// Same as [`compute_query`], with UI strings in `lang` ("ru" for
+/// Russian, anything else English). The shell passes its effective
+/// language over JNI so computed rows match the rest of the UI.
+pub fn compute_query_lang(raw: &str, lang: &str) -> Vec<ComputedRow> {
     let query = raw.trim();
     if query.is_empty() {
         return Vec::new();
@@ -36,8 +43,8 @@ pub fn compute_query(raw: &str) -> Vec<ComputedRow> {
             payload: format_number(value),
         });
     }
-    rows.extend(convert_units(query));
-    rows.extend(crate::quick::quick_actions(query));
+    rows.extend(convert_units_lang(query, lang));
+    rows.extend(crate::quick::quick_actions_lang(query, lang));
     rows
 }
 
@@ -609,6 +616,11 @@ fn convert_value(value: f64, from: &Unit, to: &Unit) -> f64 {
 /// produce conversion rows. Without an explicit target, sibling units
 /// in the same category are listed, most useful first by table order.
 pub fn convert_units(raw: &str) -> Vec<ComputedRow> {
+    convert_units_lang(raw, "en")
+}
+
+/// [`convert_units`] with a localized copy hint.
+pub fn convert_units_lang(raw: &str, lang: &str) -> Vec<ComputedRow> {
     let query = raw.trim().to_lowercase();
     // Split a leading number from the rest, allowing "5km" and "5 km".
     let mut split = 0;
@@ -678,7 +690,11 @@ pub fn convert_units(raw: &str) -> Vec<ComputedRow> {
                     format_number(converted),
                     to.name
                 ),
-                subtitle: "Нажмите, чтобы скопировать".to_string(),
+                subtitle: if lang == "ru" {
+                    "Нажмите, чтобы скопировать".to_string()
+                } else {
+                    "Tap to copy".to_string()
+                },
                 payload: format_number(converted),
             }
         })

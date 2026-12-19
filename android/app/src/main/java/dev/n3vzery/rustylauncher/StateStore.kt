@@ -141,6 +141,8 @@ class StateStore(context: Context) {
             "favorites_rows" to "2",
             "icon_pack" to "",
             "badges_enabled" to "0",
+            "language" to "en",
+            "clock_seconds" to "1",
         )
     }
 }
