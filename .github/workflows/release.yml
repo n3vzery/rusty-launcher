@@ -1,0 +1,109 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and release, for example v0.1.0"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  release:
+    name: Build APK and publish release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android platform 35 and NDK r27
+        run: |
+          export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          echo "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$PATH"
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Install Rust stable with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, x86_64-linux-android
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked --version 4.1.2
+
+      - name: Build Rust JNI library into jniLibs
+        run: >-
+          cargo ndk
+          -t arm64-v8a
+          -t x86_64
+          --platform 26
+          -o android/app/src/main/jniLibs
+          build --release -p rusty-launcher-jni
+
+      - name: Show built native libraries
+        run: find android/app/src/main/jniLibs -name "*.so" -exec ls -lh {} +
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Assemble debug APK
+        run: gradle -p android assembleDebug --stacktrace
+
+      - name: Prepare release APK and notes
+        run: |
+          apk="$(find android/app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)"
+          test -n "$apk"
+          cp "$apk" "rusty-launcher-$TAG.apk"
+          ls -lh "rusty-launcher-$TAG.apk"
+          cat > release-notes.md <<EOF
+          Rusty Launcher $TAG: an Android home-screen launcher with a Rust core and native Android Views.
+
+          - App grid with icons, tap to launch, long press for app info
+          - Live fuzzy search from the Rust core, with Russian transliteration and wrong-keyboard-layout handling
+          - Animated GIF and WebP wallpaper inside the launcher, picked from your files
+          - Can be set as the default home app
+
+          Install: download the APK below and open it on the phone. It is debug-signed, so Android will ask to allow installs from unknown sources. Requires Android 8.0 (API 26) or newer.
+
+          Known limits: not yet tested on a real device, no widgets yet.
+          EOF
+
+      - name: Create or update GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "rusty-launcher-$TAG.apk" --clobber
+          else
+            gh release create "$TAG" "rusty-launcher-$TAG.apk" \
+              --verify-tag \
+              --title "Rusty Launcher $TAG" \
+              --notes-file release-notes.md
+          fi
