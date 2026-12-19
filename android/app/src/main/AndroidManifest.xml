@@ -23,7 +23,7 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:stateNotNeeded="true"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="stateAlwaysHidden|adjustResize">
 
             <!-- Home app: this filter is what makes Android offer
                  Rusty Launcher as a default home app. -->

@@ -5,10 +5,13 @@ Views shell, the same split Discord Phoenix uses on Android: shared
 Rust logic underneath, OS-native views on top. No React Native, no
 WebView, no Compose, no androidx dependencies.
 
-Status: v0.1.0, first usable build. It can be set as the default home
-app, lists launchable apps, searches them through the Rust core, and
-plays an animated wallpaper behind the grid. CI builds a debug APK on
-every push to `main` and uploads it as a workflow artifact.
+Status: v0.1.1, first usable build. On first launch it asks to become
+the default home app (system role dialog on Android 10+, home
+settings on older versions) and hides that prompt once it is the home
+screen. It lists launchable apps, searches them through the Rust
+core, and plays an animated wallpaper behind the grid. CI builds a
+debug APK on every push to `main` and uploads it as a workflow
+artifact.
 
 ## Features
 
@@ -24,10 +27,11 @@ every push to `main` and uploads it as a workflow artifact.
   the Wallpaper button. On Android 9+ (API 28) it plays through
   `AnimatedImageDrawable`; it pauses when the home screen is not
   visible, and the picked file permission persists across reboots.
-- **Real launcher behavior.** HOME intent so Android offers it as a
-  default home app, app grid with icons, tap to launch, long press
-  for app info, Back clears the search, newly installed apps appear
-  without a restart.
+- **Real launcher behavior.** HOME intent plus an in-app prompt to
+  take the home role, so after install it becomes the shell instead
+  of an app you open. App grid with icons, tap to launch, long press
+  for app info, Back clears the search, pressing Home returns to the
+  clean screen, newly installed apps appear without a restart.
 - **Graceful fallback.** If the Rust library ever fails to load, the
   shell falls back to a plain Kotlin search instead of crashing the
   home screen. The status line under the search field shows which

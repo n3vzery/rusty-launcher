@@ -3,4 +3,6 @@
     <string name="app_name">Rusty Launcher</string>
     <string name="search_hint">Search apps</string>
     <string name="wallpaper_button">Wallpaper</string>
+    <string name="home_banner_text">Rusty Launcher ещё не домашний экран</string>
+    <string name="home_banner_button">Сделать домашним</string>
 </resources>

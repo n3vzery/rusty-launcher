@@ -1,6 +1,7 @@
 package dev.n3vzery.rustylauncher
 
 import android.app.Activity
+import android.app.role.RoleManager
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -17,6 +18,8 @@ import android.os.Bundle
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.View
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.GridView
@@ -33,6 +36,7 @@ import android.widget.Toast
 class MainActivity : Activity() {
 
     private lateinit var prefs: SharedPreferences
+    private lateinit var homeBanner: View
     private lateinit var searchField: EditText
     private lateinit var statusLine: TextView
     private lateinit var wallpaperView: ImageView
@@ -56,6 +60,7 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
         prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+        homeBanner = findViewById(R.id.home_banner)
         searchField = findViewById(R.id.search)
         statusLine = findViewById(R.id.status)
         wallpaperView = findViewById(R.id.wallpaper)
@@ -69,6 +74,10 @@ class MainActivity : Activity() {
         grid.setOnItemLongClickListener { _, _, position, _ ->
             openAppInfo(adapter.getItem(position))
             true
+        }
+
+        findViewById<Button>(R.id.home_button).setOnClickListener {
+            requestDefaultHome()
         }
 
         findViewById<Button>(R.id.wallpaper_button).setOnClickListener {
@@ -87,10 +96,25 @@ class MainActivity : Activity() {
         loadApps()
         applyFilter("")
         registerPackageReceiver()
+        updateHomeBanner()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // Pressing Home lands here when this app is the default home
+        // app: reset to the clean screen, no stale search, no keyboard.
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) {
+            searchField.text.clear()
+            searchField.clearFocus()
+            hideKeyboard()
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        // The role may have changed in Settings while we were away.
+        updateHomeBanner()
         // AnimatedImageDrawable exists on API 28+ only; the SDK guard
         // keeps API 26-27 from ever resolving the class.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -117,6 +141,73 @@ class MainActivity : Activity() {
         if (searchField.text.isNotEmpty()) {
             searchField.text.clear()
         }
+    }
+
+    // -- Default home app ------------------------------------------------
+
+    private fun updateHomeBanner() {
+        homeBanner.visibility = if (isDefaultHome()) View.GONE else View.VISIBLE
+    }
+
+    /**
+     * True when Android sends the Home button here. RoleManager is the
+     * source of truth on API 29+; on API 26-28 the resolved HOME intent
+     * package is compared instead.
+     */
+    private fun isDefaultHome(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = getSystemService(RoleManager::class.java)
+            if (roleManager != null) {
+                return roleManager.isRoleHeld(RoleManager.ROLE_HOME)
+            }
+        }
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        @Suppress("DEPRECATION")
+        val resolved = packageManager.resolveActivity(
+            intent,
+            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY,
+        )
+        return resolved?.activityInfo?.packageName == packageName
+    }
+
+    /**
+     * Ask for the home role. API 29+ shows the system role dialog;
+     * older versions, and any failure there, fall back to the home
+     * settings screen, then to plain Settings.
+     */
+    private fun requestDefaultHome() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                val roleManager = getSystemService(RoleManager::class.java)
+                if (roleManager != null &&
+                    roleManager.isRoleAvailable(RoleManager.ROLE_HOME) &&
+                    !roleManager.isRoleHeld(RoleManager.ROLE_HOME)
+                ) {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(
+                        roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME),
+                        REQUEST_HOME_ROLE,
+                    )
+                    return
+                }
+            } catch (error: Exception) {
+                // Fall through to Settings below.
+            }
+        }
+        try {
+            startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+        } catch (error: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            } catch (ignored: Exception) {
+                Toast.makeText(this, "Cannot open home settings", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun hideKeyboard() {
+        val input = getSystemService(InputMethodManager::class.java)
+        input?.hideSoftInputFromWindow(searchField.windowToken, 0)
     }
 
     // -- App list ------------------------------------------------------
@@ -265,6 +356,12 @@ class MainActivity : Activity() {
     @Deprecated("Framework activity result, no androidx in this shell")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_HOME_ROLE) {
+            // Granted or not, the banner reflects the new state; onResume
+            // refreshes it again when the dialog fully closes.
+            updateHomeBanner()
+            return
+        }
         if (requestCode != REQUEST_WALLPAPER || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         try {
@@ -336,5 +433,6 @@ class MainActivity : Activity() {
         const val PREFS = "rusty_launcher"
         const val KEY_WALLPAPER_URI = "wallpaper_uri"
         const val REQUEST_WALLPAPER = 42
+        const val REQUEST_HOME_ROLE = 43
     }
 }
