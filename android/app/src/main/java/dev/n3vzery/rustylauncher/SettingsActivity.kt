@@ -188,7 +188,7 @@ class SettingsActivity : Activity() {
     private fun LinearLayout.buttonInRow(label: String, onClick: () -> Unit) {
         addView(Button(this@SettingsActivity).apply {
             text = label
-            textAllCaps = false
+            isAllCaps = false
             textSize = 13f
             setOnClickListener { onClick() }
         })
@@ -197,7 +197,7 @@ class SettingsActivity : Activity() {
     private fun button(label: String, onClick: () -> Unit) {
         root.addView(Button(this).apply {
             text = label
-            textAllCaps = false
+            isAllCaps = false
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,

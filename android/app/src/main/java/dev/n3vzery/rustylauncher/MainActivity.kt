@@ -663,7 +663,7 @@ class MainActivity : Activity() {
         val launched = LongArray(candidates.size) { usageLast[candidates[it].packageName] ?: 0L }
         val native = NativeCore.search(query, labels, packages, aliases, counts, launched)
         if (native != null) {
-            return native.mapNotNull { candidates.getOrNull(it) }
+            return native.toList().mapNotNull { candidates.getOrNull(it) }
         }
         return fallbackSearch(candidates, query)
     }
@@ -725,7 +725,7 @@ class MainActivity : Activity() {
         for ((value, label) in chips) {
             val chip = Button(this).apply {
                 text = label
-                textAllCaps = false
+                isAllCaps = false
                 textSize = 13f
                 setTextColor(Color.WHITE)
                 setBackgroundResource(R.drawable.search_background)
@@ -758,8 +758,8 @@ class MainActivity : Activity() {
             computedBox.visibility = View.GONE
             return
         }
-        val text = NativeCore.compute(query)
-        val rows = text?.split("\n")?.filter { it.isNotEmpty() }?.mapNotNull { line ->
+        val computedText = NativeCore.compute(query)
+        val rows = computedText?.split("\n")?.filter { it.isNotEmpty() }?.mapNotNull { line ->
             val parts = line.split("\t")
             if (parts.size == 4) ComputedRow(parts[0], parts[1], parts[2], parts[3]) else null
         } ?: emptyList()
