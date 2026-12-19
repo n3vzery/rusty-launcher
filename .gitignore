@@ -1,0 +1,20 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Android / Gradle
+.gradle/
+android/.gradle/
+android/app/build/
+android/build/
+local.properties
+*.apk
+*.aab
+
+# Native libraries are built by cargo-ndk, locally and in CI
+android/app/src/main/jniLibs/**/*.so
+
+# IDE / OS
+.idea/
+*.iml
+.DS_Store

@@ -1,0 +1,11 @@
+[package]
+name = "rusty-launcher-core"
+version = "0.1.0"
+edition = "2021"
+description = "Search core for Rusty Launcher, an Android home-screen launcher with a Rust core and native Android Views"
+license = "MIT"
+repository = "https://github.com/n3vzery/rusty-launcher"
+
+# No external dependencies on purpose: the core must build offline and stay
+# trivial to embed into the Android shell through the JNI bridge crate.
+[dependencies]

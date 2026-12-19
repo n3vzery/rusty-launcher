@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Simple rust-orange rounded square with a white R cut, drawn as a
+     vector so no binary icon assets live in the repo. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#DE6B48"
+        android:pathData="M14,14h80a10,10 0 0 1 10,10v60a10,10 0 0 1 -10,10h-80a10,10 0 0 1 -10,-10v-60a10,10 0 0 1 10,-10z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M38,78V30h20a14,14 0 0 1 4,27.6L74,78H62L51,56h-3v22zM48,48h9a6,6 0 0 0 0,-12h-9z" />
+</vector>
