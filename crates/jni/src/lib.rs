@@ -161,3 +161,82 @@ fn read_long_array(env: &mut JNIEnv, array: &JLongArray, len: usize) -> Vec<i64>
     }
     buf
 }
+
+/// Compute calculator, conversion and quick-action rows for a query.
+/// Returns tab-separated lines "kind\ttitle\tsubtitle\tpayload", or
+/// null on failure. One coarse call per keystroke, no per-row JNI.
+#[no_mangle]
+pub extern "system" fn Java_dev_n3vzery_rustylauncher_NativeCore_nativeCompute(
+    mut env: JNIEnv,
+    _class: JClass,
+    query: JString,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let query: String = match env.get_string(&query) {
+            Ok(s) => s.into(),
+            Err(_) => return std::ptr::null_mut(),
+        };
+        let mut out = String::new();
+        for row in rusty_launcher_core::calc::compute_query(&query) {
+            out.push_str(&format!(
+                "{}\t{}\t{}\t{}\n",
+                row.kind,
+                row.title.replace(['\t', '\n'], " "),
+                row.subtitle.replace(['\t', '\n'], " "),
+                row.payload.replace(['\t', '\n'], " ")
+            ));
+        }
+        env.new_string(out)
+            .map(|s| s.into_raw())
+            .unwrap_or(std::ptr::null_mut())
+    }));
+    result.unwrap_or(std::ptr::null_mut())
+}
+
+/// Apply one state operation to the serialized launcher state and
+/// return the new serialized state. The shell stores the string
+/// opaquely; the model, defaults and format live in the Rust core.
+#[no_mangle]
+pub extern "system" fn Java_dev_n3vzery_rustylauncher_NativeCore_nativeStateOp(
+    mut env: JNIEnv,
+    _class: JClass,
+    state: JString,
+    op: JString,
+    arg1: JString,
+    arg2: JString,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let read = |env: &mut JNIEnv, s: &JString| -> String {
+            env.get_string(s).map(|v| v.into()).unwrap_or_default()
+        };
+        let mut parsed = rusty_launcher_core::state::LauncherState::parse(&read(&mut env, &state));
+        let op = read(&mut env, &op);
+        let arg1 = read(&mut env, &arg1);
+        let arg2 = read(&mut env, &arg2);
+        parsed.apply_op(&op, &arg1, &arg2);
+        env.new_string(parsed.serialize())
+            .map(|s| s.into_raw())
+            .unwrap_or(std::ptr::null_mut())
+    }));
+    result.unwrap_or(std::ptr::null_mut())
+}
+
+/// Query one slice of the serialized state as tab-separated lines:
+/// favorites, dock, hidden, tags, assignments, names, settings.
+#[no_mangle]
+pub extern "system" fn Java_dev_n3vzery_rustylauncher_NativeCore_nativeStateQuery(
+    mut env: JNIEnv,
+    _class: JClass,
+    state: JString,
+    what: JString,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let state: String = env.get_string(&state).map(|s| s.into()).unwrap_or_default();
+        let what: String = env.get_string(&what).map(|s| s.into()).unwrap_or_default();
+        let parsed = rusty_launcher_core::state::LauncherState::parse(&state);
+        env.new_string(parsed.query(&what))
+            .map(|s| s.into_raw())
+            .unwrap_or(std::ptr::null_mut())
+    }));
+    result.unwrap_or(std::ptr::null_mut())
+}

@@ -20,8 +20,11 @@
 //! in effect (a Latin query matches a Cyrillic label and vice versa), and
 //! a query typed in the wrong keyboard layout still finds its app.
 
+pub mod calc;
 pub mod normalize;
+pub mod quick;
 pub mod score;
+pub mod state;
 
 use normalize::{has_cyrillic, has_latin, normalize, query_variants, transliterate_ru_to_latin};
 use score::fuzzy_score;

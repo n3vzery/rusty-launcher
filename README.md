@@ -5,13 +5,14 @@ Views shell, the same split Discord Phoenix uses on Android: shared
 Rust logic underneath, OS-native views on top. No React Native, no
 WebView, no Compose, no androidx dependencies.
 
-Status: v0.1.1, first usable build. On first launch it asks to become
-the default home app (system role dialog on Android 10+, home
-settings on older versions) and hides that prompt once it is the home
-screen. It lists launchable apps, searches them through the Rust
-core, and plays an animated wallpaper behind the grid. CI builds a
-debug APK on every push to `main` and uploads it as a workflow
-artifact.
+Status: v0.2.0, phase 1 of the clean-room plan in
+[docs/clean-room-spec.md](docs/clean-room-spec.md) and
+[docs/decisions.md](docs/decisions.md): a best-of hybrid taking the
+home feel of the Lawnchair/Pixel class, the search surface of the
+Kvaesitso class, and favorites minimalism, implemented from a
+behavior specification without upstream code. On first launch it
+asks to become the default home app and hides that prompt once it is
+the home screen. CI builds a debug APK on every push to `main`.
 
 ## Features
 
@@ -23,27 +24,43 @@ artifact.
   over 1204 synthetic apps averaged 265 microseconds; a real phone
   has a few hundred apps, so search costs a small fraction of one
   frame.
-- **Animated wallpaper.** Pick a GIF, animated WebP, PNG or JPEG from
-  the Wallpaper button. On Android 9+ (API 28) it plays through
-  `AnimatedImageDrawable`; it pauses when the home screen is not
-  visible, and the picked file permission persists across reboots.
-- **Real launcher behavior.** HOME intent plus an in-app prompt to
-  take the home role, so after install it becomes the shell instead
-  of an app you open. App grid with icons, tap to launch, long press
-  for app info, Back clears the search, pressing Home returns to the
-  clean screen, newly installed apps appear without a restart.
+- **Clean home screen.** Clock and date, one search field, favorites
+  with frequent-app fill, and a dock, over the animated wallpaper
+  with an adjustable readability scrim. Swipe down for search, swipe
+  up for the drawer, long-press empty space for settings.
+- **Search computes.** The same field answers arithmetic
+  (`2+2*3`), unit conversion (`5 km`, `2 кг в lb`, `100 c to f`),
+  and quick actions detected from the input shape: call or message a
+  phone number, email an address, open a URL, set an alarm or timer,
+  web-search plain text. All of it is parsed and evaluated in the
+  Rust core.
+- **Favorites, tags, hidden, custom names.** Long-press any app to
+  pin it, tag it (tags replace folders, one app can carry many),
+  rename it, hide it, or put it in the dock. Filter chips narrow the
+  drawer by favorites, tag, or hidden. The whole state model and its
+  serialization live in the Rust core; the shell stores one opaque
+  string.
+- **Animated wallpaper.** Pick a GIF, animated WebP, PNG or JPEG in
+  settings. On Android 9+ (API 28) it plays through
+  `AnimatedImageDrawable`, downscaled to the screen, decoded off the
+  main thread, and paused when the home screen is not visible.
+- **Fast by construction.** Icons load asynchronously into a bounded
+  cache, the app list scans in the background while the home screen
+  already shows, and every computable thing (search, ranking,
+  calculator, conversion, quick actions, state) is Rust. Kotlin
+  keeps only Android platform calls and Views.
 - **Graceful fallback.** If the Rust library ever fails to load, the
   shell falls back to a plain Kotlin search instead of crashing the
-  home screen. The status line under the search field shows which
-  core is running.
+  home screen.
 
 ## Architecture
 
 ```
-crates/core    Rust search core, zero dependencies, fully unit-tested
-crates/jni     JNI bridge, cdylib loaded by the Kotlin shell
-android/       Kotlin shell, framework Views only (GridView, EditText)
-docs/          Design spec (Russian): docs/spec.ru.md
+crates/core    Rust core: search, calculator, conversion, quick
+               actions, state model; zero dependencies, unit-tested
+crates/jni     JNI bridge, coarse whole-input calls, cdylib
+android/       Kotlin shell, framework Views only, no androidx
+docs/          Clean-room spec, decisions, original design (Russian)
 ```
 
 The shell passes labels, packages, aliases and usage stats plus the
@@ -87,12 +104,12 @@ applicationId `dev.n3vzery.rustylauncher`.
 
 ## Roadmap
 
-- Home-screen widgets through AppWidgetHost
+- Home-screen widgets through AppWidgetHost (phase 2)
+- Contacts, calendar, files and settings search (phase 2)
+- Icon packs, themed icons, notification badges, work profiles
 - System live wallpaper (WallpaperService) in addition to the
   in-launcher animated background
-- Icon packs, folders, dock, gestures
-- App shortcuts and notification badges
-- Signed release builds
+- Backup export/import, signed release builds
 
 ## Support
 
@@ -103,6 +120,12 @@ If Rusty Launcher is useful to you, donations are welcome:
 - Bitcoin: `bc1qajqs67eut9zjm2s07rpxkp0xqynchmhuu4vprs`
 - TON: `UQBj3WVzC-SpWNS1vVeEk8HTo9m_ZpgQ0aVdHB5CQLRtjYLr`
 - USDT (TRC20): `TBDtLigEyPxVyRsbPvbS3Wpq33ZQ3ErrcQ`
+
+## Credits
+
+Inspired by the best launchers of their class, Lawnchair, Kvaesitso
+and Niagara, and implemented clean-room from a behavior
+specification: no upstream code, assets, or strings were taken.
 
 ## License
 

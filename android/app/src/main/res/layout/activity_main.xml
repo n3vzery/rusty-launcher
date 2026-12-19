@@ -4,14 +4,20 @@
     android:layout_height="match_parent"
     android:background="#101014">
 
-    <!-- Animated wallpaper lives here, behind everything. GIF and
-         animated WebP play through AnimatedImageDrawable on API 28+. -->
+    <!-- Animated wallpaper behind everything, readability scrim over it. -->
     <ImageView
         android:id="@+id/wallpaper"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:contentDescription="@null"
         android:scaleType="centerCrop" />
+
+    <View
+        android:id="@+id/scrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:alpha="0.35" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -25,9 +31,6 @@
         android:paddingEnd="16dp"
         android:paddingBottom="16dp">
 
-        <!-- Shown only while another app holds the home role, so a
-             fresh install explains itself instead of looking like a
-             plain app. Hidden once Rusty Launcher is the home app. -->
         <LinearLayout
             android:id="@+id/home_banner"
             android:layout_width="match_parent"
@@ -59,45 +62,110 @@
                 android:textAllCaps="false" />
         </LinearLayout>
 
-        <LinearLayout
+        <TextView
+            android:id="@+id/clock"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <EditText
-                android:id="@+id/search"
-                android:layout_width="0dp"
-                android:layout_height="48dp"
-                android:layout_weight="1"
-                android:background="@drawable/search_background"
-                android:hint="@string/search_hint"
-                android:imeOptions="actionSearch"
-                android:inputType="text"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:singleLine="true"
-                android:textColor="#FFFFFF"
-                android:textColorHint="#B3FFFFFF"
-                android:textSize="16sp" />
-
-            <Button
-                android:id="@+id/wallpaper_button"
-                android:layout_width="wrap_content"
-                android:layout_height="48dp"
-                android:layout_marginStart="8dp"
-                android:text="@string/wallpaper_button"
-                android:textAllCaps="false" />
-        </LinearLayout>
+            android:gravity="center"
+            android:shadowColor="#000000"
+            android:shadowDx="0"
+            android:shadowDy="2"
+            android:shadowRadius="6"
+            android:textColor="#FFFFFF"
+            android:textSize="64sp"
+            android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/status"
+            android:id="@+id/date"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:gravity="center"
+            android:shadowColor="#000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="4"
+            android:textColor="#E6FFFFFF"
+            android:textSize="16sp" />
+
+        <EditText
+            android:id="@+id/search"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:background="@drawable/search_background"
+            android:hint="@string/search_hint"
+            android:imeOptions="actionSearch"
+            android:inputType="text"
+            android:paddingStart="18dp"
+            android:paddingEnd="18dp"
+            android:singleLine="true"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#B3FFFFFF"
+            android:textSize="16sp" />
+
+        <HorizontalScrollView
+            android:id="@+id/chips_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/chips"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
+        <LinearLayout
+            android:id="@+id/computed"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:paddingStart="16dp"
-            android:textColor="#99FFFFFF"
-            android:textSize="12sp" />
+            android:orientation="vertical"
+            android:visibility="gone" />
+
+        <!-- Home section: favorites, then empty space. Long-press the
+             empty space for settings, swipe for search or drawer. -->
+        <LinearLayout
+            android:id="@+id/home_section"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/favorites_label"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:layout_marginBottom="4dp"
+                android:paddingStart="4dp"
+                android:shadowColor="#000000"
+                android:shadowDx="0"
+                android:shadowDy="1"
+                android:shadowRadius="4"
+                android:text="@string/favorites"
+                android:textColor="#CCFFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <GridView
+                android:id="@+id/favorites"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:horizontalSpacing="8dp"
+                android:numColumns="4"
+                android:scrollbars="none"
+                android:verticalSpacing="12dp" />
+
+            <View
+                android:id="@+id/home_spacer"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1" />
+        </LinearLayout>
 
         <GridView
             android:id="@+id/apps"
@@ -110,6 +178,18 @@
             android:numColumns="4"
             android:paddingBottom="24dp"
             android:scrollbars="none"
-            android:verticalSpacing="16dp" />
+            android:verticalSpacing="16dp"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/dock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/search_background"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp" />
     </LinearLayout>
 </FrameLayout>

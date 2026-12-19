@@ -1,6 +1,6 @@
 [package]
 name = "rusty-launcher-core"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Search core for Rusty Launcher, an Android home-screen launcher with a Rust core and native Android Views"
 license = "MIT"

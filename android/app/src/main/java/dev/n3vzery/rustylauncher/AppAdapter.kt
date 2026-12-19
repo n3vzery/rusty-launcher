@@ -12,18 +12,23 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * Grid adapter for the app drawer. Item views are built in code (icon
- * over a two-line label) so the shell needs no extra layout files, and
- * recycled through a holder like any framework adapter.
+ * Grid adapter for app cells: icon over a two-line label, built in
+ * code so the shell needs no extra layout files. Icons load through
+ * [IconLoader], off the main thread, with a bounded cache.
  */
 class AppAdapter(private val context: Context) : BaseAdapter() {
 
     private var apps: List<AppInfo> = emptyList()
 
+    var iconSizeDp: Int = 56
+    var showLabels: Boolean = true
+
     fun submit(newApps: List<AppInfo>) {
         apps = newApps
         notifyDataSetChanged()
     }
+
+    fun current(): List<AppInfo> = apps
 
     override fun getCount(): Int = apps.size
 
@@ -49,9 +54,13 @@ class AppAdapter(private val context: Context) : BaseAdapter() {
         }
 
         val app = apps[position]
-        holder.icon.setImageDrawable(app.icon)
-        holder.label.text = app.label
-        view.contentDescription = app.label
+        val density = context.resources.displayMetrics.density
+        val iconPx = (iconSizeDp * density).toInt()
+        holder.icon.layoutParams = LinearLayout.LayoutParams(iconPx, iconPx)
+        IconLoader.load(context, app, holder.icon)
+        holder.label.text = app.displayLabel
+        holder.label.visibility = if (showLabels) View.VISIBLE else View.GONE
+        view.contentDescription = app.displayLabel
         return view
     }
 
@@ -73,7 +82,6 @@ class AppAdapter(private val context: Context) : BaseAdapter() {
             ellipsize = TextUtils.TruncateAt.END
             textSize = 12f
             setTextColor(Color.WHITE)
-            // Readable over any wallpaper, animated or not.
             setShadowLayer(4f, 0f, 1f, Color.BLACK)
         }
         return LinearLayout(context).apply {

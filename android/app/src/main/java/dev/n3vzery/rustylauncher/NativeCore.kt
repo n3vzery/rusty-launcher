@@ -1,11 +1,17 @@
 package dev.n3vzery.rustylauncher
 
 /**
- * Bridge to the Rust search core (crates/jni in the repo root).
+ * Bridge to the Rust core (crates/jni in the repo root).
  *
- * Loading is best-effort: if the native library is missing or fails to
- * load, [available] stays false and the shell uses its Kotlin fallback
- * search. A home screen must never crash because of a search library.
+ * Boundary rule: everything computable lives in Rust (search and
+ * ranking, calculator, unit conversion, quick-action detection, the
+ * favorites/tags/hidden/settings state model and its format). Kotlin
+ * keeps only Android platform calls and Views. Calls are coarse,
+ * whole input in and whole result out, so JNI overhead stays flat.
+ *
+ * Loading is best-effort: if the native library is missing, the shell
+ * falls back to plain Kotlin search and state changes become no-ops
+ * instead of crashing the home screen.
  */
 object NativeCore {
 
@@ -18,7 +24,6 @@ object NativeCore {
         false
     }
 
-    /** Version string from Rust, or null when the library did not load. */
     fun version(): String? {
         if (!available) return null
         return try {
@@ -30,11 +35,7 @@ object NativeCore {
 
     /**
      * Ranked indices into the app arrays for [query], best match first,
-     * or null when the native core is unavailable or failed. An empty
-     * query returns every app ranked by usage alone.
-     *
-     * [aliases] holds newline-separated extra search terms per app,
-     * [launchCounts] and [lastLaunched] (Unix seconds) feed ranking.
+     * or null when the native core is unavailable.
      */
     fun search(
         query: String,
@@ -52,6 +53,39 @@ object NativeCore {
         }
     }
 
+    /**
+     * Calculator, conversion and quick-action rows for [query] as
+     * tab-separated lines "kind, title, subtitle, payload", or null.
+     */
+    fun compute(query: String): String? {
+        if (!available) return null
+        return try {
+            nativeCompute(query)
+        } catch (error: UnsatisfiedLinkError) {
+            null
+        }
+    }
+
+    /** Apply a state operation, returns the new serialized state. */
+    fun stateOp(state: String, op: String, arg1: String, arg2: String): String? {
+        if (!available) return null
+        return try {
+            nativeStateOp(state, op, arg1, arg2)
+        } catch (error: UnsatisfiedLinkError) {
+            null
+        }
+    }
+
+    /** Query one slice of the state as tab-separated lines. */
+    fun stateQuery(state: String, what: String): String? {
+        if (!available) return null
+        return try {
+            nativeStateQuery(state, what)
+        } catch (error: UnsatisfiedLinkError) {
+            null
+        }
+    }
+
     @JvmStatic
     private external fun nativeVersion(): String?
 
@@ -64,4 +98,18 @@ object NativeCore {
         launchCounts: IntArray,
         lastLaunched: LongArray,
     ): IntArray?
+
+    @JvmStatic
+    private external fun nativeCompute(query: String): String?
+
+    @JvmStatic
+    private external fun nativeStateOp(
+        state: String,
+        op: String,
+        arg1: String,
+        arg2: String,
+    ): String?
+
+    @JvmStatic
+    private external fun nativeStateQuery(state: String, what: String): String?
 }
