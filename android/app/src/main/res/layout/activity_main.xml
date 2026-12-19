@@ -167,6 +167,58 @@
                 android:layout_weight="1" />
         </LinearLayout>
 
+        <!-- Widgets panel: swipe left on home to open, swipe right
+             or Back to close. One column of hosted widgets. -->
+        <LinearLayout
+            android:id="@+id/widgets_section"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:shadowColor="#000000"
+                    android:shadowDx="0"
+                    android:shadowDy="1"
+                    android:shadowRadius="4"
+                    android:text="@string/widgets"
+                    android:textColor="#FFFFFF"
+                    android:textSize="20sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/widgets_add"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:text="@string/widgets_add"
+                    android:textAllCaps="false" />
+            </LinearLayout>
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/widgets_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingBottom="24dp" />
+            </ScrollView>
+        </LinearLayout>
+
         <GridView
             android:id="@+id/apps"
             android:layout_width="match_parent"

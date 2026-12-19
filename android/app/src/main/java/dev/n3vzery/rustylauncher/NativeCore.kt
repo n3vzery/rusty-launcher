@@ -86,6 +86,36 @@ object NativeCore {
         }
     }
 
+    /** Ranked shortcut keys for [query], one per line, or null. */
+    fun shortcutSearch(query: String, block: String): String? {
+        if (!available) return null
+        return try {
+            nativeShortcutSearch(query, block)
+        } catch (error: UnsatisfiedLinkError) {
+            null
+        }
+    }
+
+    /** Parsed icon pack mapping as component/drawable lines, or null. */
+    fun appfilter(text: String): String? {
+        if (!available) return null
+        return try {
+            nativeAppfilter(text)
+        } catch (error: UnsatisfiedLinkError) {
+            null
+        }
+    }
+
+    /** Badge counts per package as tab-separated lines, or null. */
+    fun badgeCounts(text: String, ownPackage: String): String? {
+        if (!available) return null
+        return try {
+            nativeBadgeCounts(text, ownPackage)
+        } catch (error: UnsatisfiedLinkError) {
+            null
+        }
+    }
+
     @JvmStatic
     private external fun nativeVersion(): String?
 
@@ -112,4 +142,13 @@ object NativeCore {
 
     @JvmStatic
     private external fun nativeStateQuery(state: String, what: String): String?
+
+    @JvmStatic
+    private external fun nativeShortcutSearch(query: String, block: String): String?
+
+    @JvmStatic
+    private external fun nativeAppfilter(text: String): String?
+
+    @JvmStatic
+    private external fun nativeBadgeCounts(text: String, ownPackage: String): String?
 }

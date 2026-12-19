@@ -5,7 +5,7 @@ Views shell, the same split Discord Phoenix uses on Android: shared
 Rust logic underneath, OS-native views on top. No React Native, no
 WebView, no Compose, no androidx dependencies.
 
-Status: v0.2.0, phase 1 of the clean-room plan in
+Status: v0.3.0, phase 2 of the clean-room plan in
 [docs/clean-room-spec.md](docs/clean-room-spec.md) and
 [docs/decisions.md](docs/decisions.md): a best-of hybrid taking the
 home feel of the Lawnchair/Pixel class, the search surface of the
@@ -49,6 +49,23 @@ the home screen. CI builds a debug APK on every push to `main`.
   already shows, and every computable thing (search, ranking,
   calculator, conversion, quick actions, state) is Rust. Kotlin
   keeps only Android platform calls and Views.
+- **App shortcuts.** Static and dynamic shortcuts published by apps
+  appear in the long-press menu and as searchable results, ranked
+  by the Rust core with the same Russian and wrong-layout matching
+  as apps. Loading is cached and respects the home-role permission.
+- **Icon packs.** Installed packs are discovered through their
+  theme intent filters and picked in settings. The component to
+  drawable mapping is parsed in the Rust core; unmapped apps keep
+  their system icons.
+- **Widgets panel.** Swipe left on the home screen for a panel of
+  real app widgets hosted through AppWidgetHost: system picker,
+  bind permission flow, configuration activities, adjustable
+  heights, long-press to resize, configure or remove. Widget ids
+  and heights persist in the Rust state model.
+- **Notification badges.** Opt-in dot counts on icons through a
+  notification listener the user grants in system settings. Only
+  counts per package are computed, in the Rust core; notification
+  content is never read, stored, or sent anywhere.
 - **Graceful fallback.** If the Rust library ever fails to load, the
   shell falls back to a plain Kotlin search instead of crashing the
   home screen.
@@ -104,9 +121,8 @@ applicationId `dev.n3vzery.rustylauncher`.
 
 ## Roadmap
 
-- Home-screen widgets through AppWidgetHost (phase 2)
 - Contacts, calendar, files and settings search (phase 2)
-- Icon packs, themed icons, notification badges, work profiles
+- Themed monochrome icons, work profiles, configurable gestures
 - System live wallpaper (WallpaperService) in addition to the
   in-launcher animated background
 - Backup export/import, signed release builds

@@ -7,6 +7,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -22,6 +23,9 @@ class AppAdapter(private val context: Context) : BaseAdapter() {
 
     var iconSizeDp: Int = 56
     var showLabels: Boolean = true
+
+    /** Notification counts per package; empty hides all badges. */
+    var badgeCounts: Map<String, Int> = emptyMap()
 
     fun submit(newApps: List<AppInfo>) {
         apps = newApps
@@ -43,8 +47,10 @@ class AppAdapter(private val context: Context) : BaseAdapter() {
         val view: LinearLayout
         if (convertView == null) {
             view = buildItemView()
+            val iconFrame = view.getChildAt(0) as FrameLayout
             holder = Holder(
-                view.getChildAt(0) as ImageView,
+                iconFrame.getChildAt(0) as ImageView,
+                iconFrame.getChildAt(1) as TextView,
                 view.getChildAt(1) as TextView,
             )
             view.tag = holder
@@ -56,8 +62,15 @@ class AppAdapter(private val context: Context) : BaseAdapter() {
         val app = apps[position]
         val density = context.resources.displayMetrics.density
         val iconPx = (iconSizeDp * density).toInt()
-        holder.icon.layoutParams = LinearLayout.LayoutParams(iconPx, iconPx)
+        holder.icon.layoutParams = FrameLayout.LayoutParams(iconPx, iconPx)
         IconLoader.load(context, app, holder.icon)
+        val badgeCount = badgeCounts[app.packageName] ?: 0
+        if (badgeCount > 0) {
+            holder.badge.text = if (badgeCount > 99) "99+" else badgeCount.toString()
+            holder.badge.visibility = View.VISIBLE
+        } else {
+            holder.badge.visibility = View.GONE
+        }
         holder.label.text = app.displayLabel
         holder.label.visibility = if (showLabels) View.VISIBLE else View.GONE
         view.contentDescription = app.displayLabel
@@ -69,8 +82,30 @@ class AppAdapter(private val context: Context) : BaseAdapter() {
         fun dp(value: Int): Int = (value * density).toInt()
 
         val icon = ImageView(context).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
+            layoutParams = FrameLayout.LayoutParams(dp(56), dp(56))
             scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        val badge = TextView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END,
+            )
+            setBackgroundResource(R.drawable.badge_background)
+            setTextColor(Color.WHITE)
+            textSize = 10f
+            gravity = Gravity.CENTER
+            minWidth = dp(18)
+            setPadding(dp(4), dp(1), dp(4), dp(1))
+            visibility = View.GONE
+        }
+        val iconFrame = FrameLayout(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+            addView(icon)
+            addView(badge)
         }
         val label = TextView(context).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -88,10 +123,14 @@ class AppAdapter(private val context: Context) : BaseAdapter() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(4), dp(8), dp(4), dp(8))
-            addView(icon)
+            addView(iconFrame)
             addView(label)
         }
     }
 
-    private class Holder(val icon: ImageView, val label: TextView)
+    private class Holder(
+        val icon: ImageView,
+        val badge: TextView,
+        val label: TextView,
+    )
 }

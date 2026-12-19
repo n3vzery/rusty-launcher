@@ -21,6 +21,7 @@
 //! a query typed in the wrong keyboard layout still finds its app.
 
 pub mod calc;
+pub mod extras;
 pub mod normalize;
 pub mod quick;
 pub mod score;

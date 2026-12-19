@@ -240,3 +240,69 @@ pub extern "system" fn Java_dev_n3vzery_rustylauncher_NativeCore_nativeStateQuer
     }));
     result.unwrap_or(std::ptr::null_mut())
 }
+
+/// Rank app shortcuts for a query. Input is the shell shortcut block
+/// (tab-separated lines, see core extras), output is ranked keys,
+/// one per line. Matching lives in Rust, LauncherApps in Kotlin.
+#[no_mangle]
+pub extern "system" fn Java_dev_n3vzery_rustylauncher_NativeCore_nativeShortcutSearch(
+    mut env: JNIEnv,
+    _class: JClass,
+    query: JString,
+    block: JString,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let read = |env: &mut JNIEnv, s: &JString| -> String {
+            env.get_string(s).map(|v| v.into()).unwrap_or_default()
+        };
+        let query = read(&mut env, &query);
+        let block = read(&mut env, &block);
+        let entries = rusty_launcher_core::extras::parse_shortcuts(&block);
+        let keys = rusty_launcher_core::extras::search_shortcuts(&query, &entries, 8);
+        env.new_string(keys.join("\n"))
+            .map(|s| s.into_raw())
+            .unwrap_or(std::ptr::null_mut())
+    }));
+    result.unwrap_or(std::ptr::null_mut())
+}
+
+/// Parse an icon pack mapping (raw XML text or tab-separated pairs)
+/// into component to drawable lines for the shell icon loader.
+#[no_mangle]
+pub extern "system" fn Java_dev_n3vzery_rustylauncher_NativeCore_nativeAppfilter(
+    mut env: JNIEnv,
+    _class: JClass,
+    text: JString,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let text: String = env.get_string(&text).map(|s| s.into()).unwrap_or_default();
+        let map = rusty_launcher_core::extras::parse_appfilter(&text);
+        env.new_string(rusty_launcher_core::extras::appfilter_to_text(&map))
+            .map(|s| s.into_raw())
+            .unwrap_or(std::ptr::null_mut())
+    }));
+    result.unwrap_or(std::ptr::null_mut())
+}
+
+/// Reduce active notifications to badge counts per package. Input
+/// lines are package and group-summary flag, tab-separated.
+#[no_mangle]
+pub extern "system" fn Java_dev_n3vzery_rustylauncher_NativeCore_nativeBadgeCounts(
+    mut env: JNIEnv,
+    _class: JClass,
+    text: JString,
+    own_package: JString,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let read = |env: &mut JNIEnv, s: &JString| -> String {
+            env.get_string(s).map(|v| v.into()).unwrap_or_default()
+        };
+        let text = read(&mut env, &text);
+        let own = read(&mut env, &own_package);
+        let counts = rusty_launcher_core::extras::badge_counts(&text, &own);
+        env.new_string(rusty_launcher_core::extras::badge_counts_to_text(&counts))
+            .map(|s| s.into_raw())
+            .unwrap_or(std::ptr::null_mut())
+    }));
+    result.unwrap_or(std::ptr::null_mut())
+}

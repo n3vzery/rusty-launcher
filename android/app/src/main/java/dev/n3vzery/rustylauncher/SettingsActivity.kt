@@ -8,6 +8,7 @@ import android.content.SharedPreferences
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -61,6 +62,31 @@ class SettingsActivity : Activity() {
         seekRow("Колонок", "columns", 3, 6)
         seekRow("Размер иконок, dp", "icon_size", 40, 72)
         switchRow("Подписи под иконками", "show_labels")
+        val currentPack = store.setting("icon_pack")
+        note(
+            if (currentPack.isEmpty()) {
+                "Пакет иконок: системные иконки."
+            } else {
+                "Пакет иконок: $currentPack"
+            },
+        )
+        button("Выбрать пакет иконок") { pickIconPack() }
+
+        section("Виджеты и бейджи")
+        note("Виджеты: свайп влево на домашнем экране открывает панель, " +
+            "свайп вправо или Назад закрывает. Долгое нажатие на виджет: " +
+            "высота, настройки, убрать.")
+        switchRow("Бейджи уведомлений на иконках", "badges_enabled")
+        note("Бейджи считают только количество уведомлений по приложениям. " +
+            "Содержимое не читается, не хранится и никуда не отправляется. " +
+            "Нужен доступ к уведомлениям в системных настройках.")
+        button("Доступ к уведомлениям") {
+            try {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            } catch (error: Exception) {
+                toast("Не удалось открыть настройки доступа")
+            }
+        }
 
         section("Теги")
         if (store.tags.isEmpty()) {
@@ -127,7 +153,7 @@ class SettingsActivity : Activity() {
         section("О программе")
         val core = NativeCore.version() ?: "Rust-ядро недоступно, работает Kotlin-фолбэк"
         note(
-            "Rusty Launcher 0.2.0\n$core\n\n" +
+            "Rusty Launcher 0.3.0\n$core\n\n" +
                 "Поиск, калькулятор, конвертер, теги и избранное считает Rust-ядро, " +
                 "оболочка на нативных Android Views. Анимированные обои и русский " +
                 "поиск с транслитерацией и неправильной раскладкой.\n\n" +
@@ -277,6 +303,26 @@ class SettingsActivity : Activity() {
             val key = "0|${info.activityInfo.packageName}|${info.activityInfo.name}"
             key to info.loadLabel(packageManager).toString()
         }
+    }
+
+    private fun pickIconPack() {
+        val packs = IconPacks.discover(this)
+        val labels = listOf("Системные иконки") + packs.map { it.label }
+        AlertDialog.Builder(this)
+            .setTitle("Пакет иконок")
+            .setItems(labels.toTypedArray()) { _, which ->
+                val pack = if (which == 0) "" else packs[which - 1].packageName
+                store.op("set_setting", "icon_pack", pack)
+                toast(
+                    if (pack.isEmpty()) {
+                        "Системные иконки"
+                    } else {
+                        "Пакет иконок: ${packs[which - 1].label}"
+                    },
+                )
+                build()
+            }
+            .show()
     }
 
     // -- Wallpaper ----------------------------------------------------------

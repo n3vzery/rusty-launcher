@@ -69,9 +69,14 @@ class MainActivity : Activity() {
     private lateinit var scrimView: View
     private lateinit var favoritesAdapter: AppAdapter
     private lateinit var appsAdapter: AppAdapter
+    private lateinit var widgetsSection: View
+    private lateinit var widgetsPanel: WidgetsPanel
 
     private var apps: List<AppInfo> = emptyList()
+    private var shortcuts: List<ShortcutEntry> = emptyList()
+    private var loadedIconPack: String? = null
     private var searchMode = false
+    private var widgetsMode = false
     private var filter = FILTER_ALL
     private var animatedWallpaper: AnimatedImageDrawable? = null
     private var shownWallpaperUri: String? = null
@@ -120,6 +125,18 @@ class MainActivity : Activity() {
         appsAdapter = AppAdapter(this)
         favoritesGrid.adapter = favoritesAdapter
         appsGrid.adapter = appsAdapter
+        widgetsSection = findViewById(R.id.widgets_section)
+        widgetsPanel = WidgetsPanel(
+            this,
+            findViewById(R.id.widgets_container),
+            store,
+        )
+        findViewById<Button>(R.id.widgets_add).setOnClickListener {
+            widgetsPanel.pick()
+        }
+        BadgeListenerService.listener = { counts ->
+            runOnUiThread { applyBadges(counts) }
+        }
 
         val itemClick = { adapter: AppAdapter, position: Int ->
             adapter.current().getOrNull(position)?.let { launchApp(it) }
@@ -192,6 +209,16 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        widgetsPanel.startListening()
+    }
+
+    override fun onStop() {
+        widgetsPanel.stopListening()
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         store.reload()
@@ -201,6 +228,9 @@ class MainActivity : Activity() {
         if (searchMode) applyFilter(searchField.text.toString())
         restoreWallpaper()
         updateHomeBanner()
+        applyBadges(BadgeListenerService.counts)
+        loadIconPackIfNeeded()
+        if (widgetsMode) widgetsPanel.rebuild()
         clockHandler.removeCallbacks(clockTick)
         clockHandler.post(clockTick)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -221,6 +251,7 @@ class MainActivity : Activity() {
             unregisterReceiver(packageReceiver)
         } catch (ignored: Exception) {
         }
+        BadgeListenerService.listener = null
         background.shutdown()
         super.onDestroy()
     }
@@ -228,6 +259,7 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         when {
+            widgetsMode -> setWidgetsMode(false)
             searchField.text.isNotEmpty() -> searchField.text.clear()
             searchMode -> setSearchMode(false, focusKeyboard = false)
             else -> Unit
@@ -244,12 +276,20 @@ class MainActivity : Activity() {
                 MotionEvent.ACTION_UP -> {
                     val dy = event.y - touchDownY
                     val dx = event.x - touchDownX
-                    if (kotlin.math.abs(dy) > dp(110) && kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.5f) {
-                        if (dy > 0) {
+                    val vertical = kotlin.math.abs(dy) > dp(110) &&
+                        kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.5f
+                    val horizontal = kotlin.math.abs(dx) > dp(110) &&
+                        kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f
+                    when {
+                        // Swipe left opens the widgets panel, swipe
+                        // right closes it. Vertical swipes keep their
+                        // phase 1 meaning: down search, up drawer.
+                        horizontal && dx < 0 && !widgetsMode -> setWidgetsMode(true)
+                        horizontal && dx > 0 && widgetsMode -> setWidgetsMode(false)
+                        vertical && !widgetsMode && dy > 0 ->
                             setSearchMode(true, focusKeyboard = true)
-                        } else {
+                        vertical && !widgetsMode ->
                             setSearchMode(true, focusKeyboard = false)
-                        }
                     }
                 }
             }
@@ -257,14 +297,38 @@ class MainActivity : Activity() {
         return super.dispatchTouchEvent(event)
     }
 
+    private fun setWidgetsMode(open: Boolean) {
+        widgetsMode = open
+        widgetsSection.visibility = if (open) View.VISIBLE else View.GONE
+        val homeVisibility = if (open) View.GONE else View.VISIBLE
+        clockView.visibility = homeVisibility
+        dateView.visibility = homeVisibility
+        searchField.visibility = homeVisibility
+        homeSection.visibility = homeVisibility
+        dockRow.visibility = if (open || !store.settingBool("dock_enabled")) {
+            View.GONE
+        } else {
+            View.VISIBLE
+        }
+        if (open) {
+            hideKeyboard()
+            widgetsPanel.rebuild()
+        } else {
+            refreshHome()
+        }
+    }
+
     private fun resetToHome() {
         searchField.text.clear()
+        if (widgetsMode) setWidgetsMode(false)
         setSearchMode(false, focusKeyboard = false)
         refreshHome()
     }
 
     private fun setSearchMode(open: Boolean, focusKeyboard: Boolean) {
+        if (open && widgetsMode) setWidgetsMode(false)
         searchMode = open
+        searchField.visibility = View.VISIBLE
         val homeVisibility = if (open) View.GONE else View.VISIBLE
         clockView.visibility = homeVisibility
         dateView.visibility = homeVisibility
@@ -347,6 +411,9 @@ class MainActivity : Activity() {
     @Deprecated("Framework activity result, no androidx in this shell")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (widgetsPanel.handleActivityResult(requestCode, resultCode)) {
+            return
+        }
         if (requestCode == REQUEST_HOME_ROLE) {
             updateHomeBanner()
         }
@@ -420,7 +487,48 @@ class MainActivity : Activity() {
                 refreshHome()
                 if (searchMode) applyFilter(searchField.text.toString())
             }
+            loadShortcuts(loaded)
         }
+        loadIconPackIfNeeded()
+    }
+
+    /** Shortcut enumeration off the main thread, cached for search. */
+    private fun loadShortcuts(loadedApps: List<AppInfo>) {
+        val entries = Shortcuts.load(this, loadedApps)
+        runOnUiThread {
+            shortcuts = entries
+            if (searchMode) buildComputedRows(searchField.text.toString().trim())
+        }
+    }
+
+    /**
+     * Apply the configured icon pack when it changed. Mapping IO and
+     * parsing run in the background; parsing itself is Rust.
+     */
+    private fun loadIconPackIfNeeded() {
+        val pack = store.setting("icon_pack")
+        if (pack == loadedIconPack) return
+        loadedIconPack = pack
+        background.execute {
+            val mapping = IconPacks.loadMapping(this, pack)
+            val changed = IconLoader.configure(this, pack, mapping)
+            if (changed) {
+                runOnUiThread {
+                    favoritesAdapter.notifyDataSetChanged()
+                    appsAdapter.notifyDataSetChanged()
+                    refreshHome()
+                }
+            }
+        }
+    }
+
+    private fun applyBadges(counts: Map<String, Int>) {
+        val effective = if (store.settingBool("badges_enabled")) counts else emptyMap()
+        favoritesAdapter.badgeCounts = effective
+        appsAdapter.badgeCounts = effective
+        favoritesAdapter.notifyDataSetChanged()
+        appsAdapter.notifyDataSetChanged()
+        if (!widgetsMode) refreshHome()
     }
 
     private fun loadUsage() {
@@ -567,8 +675,30 @@ class MainActivity : Activity() {
             }
             val icon = ImageView(this).apply {
                 val size = dp(store.settingInt("icon_size").coerceIn(40, 72))
-                layoutParams = LinearLayout.LayoutParams(size, size)
+                layoutParams = android.widget.FrameLayout.LayoutParams(size, size)
                 scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+            val badge = TextView(this).apply {
+                layoutParams = android.widget.FrameLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP or Gravity.END,
+                )
+                setBackgroundResource(R.drawable.badge_background)
+                setTextColor(Color.WHITE)
+                textSize = 10f
+                gravity = Gravity.CENTER
+                minWidth = dp(18)
+                setPadding(dp(4), dp(1), dp(4), dp(1))
+                visibility = View.GONE
+            }
+            val iconFrame = android.widget.FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                )
+                addView(icon)
+                addView(badge)
             }
             val label = TextView(this).apply {
                 gravity = Gravity.CENTER
@@ -580,6 +710,15 @@ class MainActivity : Activity() {
             }
             if (app != null) {
                 IconLoader.load(this, app, icon)
+                val badgeCount = if (store.settingBool("badges_enabled")) {
+                    BadgeListenerService.counts[app.packageName] ?: 0
+                } else {
+                    0
+                }
+                if (badgeCount > 0) {
+                    badge.text = if (badgeCount > 99) "99+" else badgeCount.toString()
+                    badge.visibility = View.VISIBLE
+                }
                 label.text = app.displayLabel
                 cell.contentDescription = app.displayLabel
                 cell.setOnClickListener { launchApp(app) }
@@ -592,7 +731,7 @@ class MainActivity : Activity() {
                 showDockMenu(slot, app)
                 true
             }
-            cell.addView(icon)
+            cell.addView(iconFrame)
             cell.addView(label)
             dockRow.addView(cell)
         }
@@ -759,10 +898,16 @@ class MainActivity : Activity() {
             return
         }
         val computedText = NativeCore.compute(query)
-        val rows = computedText?.split("\n")?.filter { it.isNotEmpty() }?.mapNotNull { line ->
-            val parts = line.split("\t")
-            if (parts.size == 4) ComputedRow(parts[0], parts[1], parts[2], parts[3]) else null
-        } ?: emptyList()
+        val computedRows = computedText?.split("\n")?.filter { it.isNotEmpty() }
+            ?.mapNotNull { line ->
+                val parts = line.split("\t")
+                if (parts.size == 4) {
+                    ComputedRow(parts[0], parts[1], parts[2], parts[3])
+                } else {
+                    null
+                }
+            } ?: emptyList()
+        val rows = computedRows + shortcutRows(query)
         if (rows.isEmpty()) {
             computedBox.visibility = View.GONE
             return
@@ -793,9 +938,50 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Shortcut results for the query, ranked by the Rust core over
+     * the cached shortcut block. Kotlin fallback is a plain contains
+     * check, used only when the native library is unavailable.
+     */
+    private fun shortcutRows(query: String): List<ComputedRow> {
+        if (query.isEmpty() || shortcuts.isEmpty()) return emptyList()
+        val byKey = shortcuts.associateBy { it.key }
+        val rankedKeys = NativeCore.shortcutSearch(query, Shortcuts.toBlock(shortcuts))
+            ?.split("\n")?.filter { it.isNotEmpty() }
+            ?: shortcuts
+                .filter {
+                    it.label.contains(query, ignoreCase = true) ||
+                        it.appLabel.contains(query, ignoreCase = true)
+                }
+                .sortedBy { it.rank }
+                .map { it.key }
+        return rankedKeys.mapNotNull { byKey[it] }.take(5).map { entry ->
+            ComputedRow(
+                kind = "shortcut",
+                title = entry.label,
+                subtitle = entry.appLabel,
+                payload = entry.key,
+            )
+        }
+    }
+
     private fun runComputedRow(row: ComputedRow) {
         try {
             when (row.kind) {
+                "shortcut" -> {
+                    val entry = shortcuts.firstOrNull { it.key == row.payload }
+                    if (entry == null || !Shortcuts.start(this, entry)) {
+                        Toast.makeText(
+                            this,
+                            "Не удалось открыть ярлык",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    } else {
+                        apps.firstOrNull { it.packageName == entry.packageName }
+                            ?.let { recordLaunch(it) }
+                        resetToHome()
+                    }
+                }
                 "calc", "conv" -> {
                     val clipboard = getSystemService(ClipboardManager::class.java)
                     clipboard?.setPrimaryClip(ClipData.newPlainText("result", row.payload))
@@ -834,6 +1020,18 @@ class MainActivity : Activity() {
         val isFavorite = app.key in store.favorites
         val isHidden = app.key in store.hidden
         val actions = mutableListOf<Pair<String, () -> Unit>>()
+        for (entry in shortcuts.filter { it.packageName == app.packageName }
+            .sortedBy { it.rank }.take(5)) {
+            actions.add(entry.label to {
+                if (Shortcuts.start(this, entry)) {
+                    recordLaunch(app)
+                    resetToHome()
+                } else {
+                    Toast.makeText(this, "Не удалось открыть ярлык", Toast.LENGTH_SHORT)
+                        .show()
+                }
+            })
+        }
         actions.add(
             (if (isFavorite) "Убрать из избранного" else "В избранное") to {
                 store.op("toggle_fav", app.key)

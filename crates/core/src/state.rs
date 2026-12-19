@@ -18,6 +18,7 @@
 //! tag\t<tag name>
 //! assign\t<item-key>\t<tag name>
 //! setting\t<key>\t<value>
+//! widget\t<app-widget-id>\t<provider component>\t<height dp>
 //! ```
 //!
 //! Item keys are `profile|package|activity` so work-profile copies of
@@ -46,6 +47,17 @@ pub struct LauncherState {
     pub assignments: BTreeMap<String, Vec<String>>,
     /// Settings values; defaults come from [`default_settings`].
     pub settings: BTreeMap<String, String>,
+    /// Hosted widgets in panel order.
+    pub widgets: Vec<WidgetRecord>,
+}
+
+/// One hosted app widget: platform id, provider component in
+/// `package/class` form, and the panel height the user chose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WidgetRecord {
+    pub id: i32,
+    pub provider: String,
+    pub height_dp: i32,
 }
 
 impl Default for LauncherState {
@@ -58,6 +70,7 @@ impl Default for LauncherState {
             tags: Vec::new(),
             assignments: BTreeMap::new(),
             settings: default_settings(),
+            widgets: Vec::new(),
         }
     }
 }
@@ -72,6 +85,8 @@ pub fn default_settings() -> BTreeMap<String, String> {
     settings.insert("show_labels".to_string(), "1".to_string());
     settings.insert("scrim".to_string(), "35".to_string());
     settings.insert("favorites_rows".to_string(), "2".to_string());
+    settings.insert("icon_pack".to_string(), String::new());
+    settings.insert("badges_enabled".to_string(), "0".to_string());
     settings
 }
 
@@ -148,6 +163,17 @@ impl LauncherState {
                 Some("setting") if fields.len() == 3 => {
                     state.settings.insert(fields[1].clone(), fields[2].clone());
                 }
+                Some("widget") if fields.len() == 4 => {
+                    if let Ok(id) = fields[1].parse::<i32>() {
+                        if id > 0 && !state.widgets.iter().any(|w| w.id == id) {
+                            state.widgets.push(WidgetRecord {
+                                id,
+                                provider: fields[2].clone(),
+                                height_dp: fields[3].parse().unwrap_or(160).clamp(60, 600),
+                            });
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -181,6 +207,14 @@ impl LauncherState {
         }
         for (key, value) in &self.settings {
             out.push_str(&format!("setting\t{}\t{}\n", escape(key), escape(value)));
+        }
+        for widget in &self.widgets {
+            out.push_str(&format!(
+                "widget\t{}\t{}\t{}\n",
+                widget.id,
+                escape(&widget.provider),
+                widget.height_dp
+            ));
         }
         out
     }
@@ -325,6 +359,37 @@ impl LauncherState {
         self.assignments.retain(|k, _| exists(k));
     }
 
+    /// Add or replace a hosted widget, keeping panel order stable.
+    pub fn add_widget(&mut self, id: i32, provider: &str, height_dp: i32) {
+        if id <= 0 || provider.trim().is_empty() {
+            return;
+        }
+        let record = WidgetRecord {
+            id,
+            provider: provider.trim().to_string(),
+            height_dp: height_dp.clamp(60, 600),
+        };
+        if let Some(existing) = self.widgets.iter_mut().find(|w| w.id == id) {
+            *existing = record;
+        } else {
+            self.widgets.push(record);
+        }
+    }
+
+    pub fn remove_widget(&mut self, id: i32) {
+        self.widgets.retain(|w| w.id != id);
+    }
+
+    pub fn set_widget_height(&mut self, id: i32, height_dp: i32) {
+        if let Some(widget) = self.widgets.iter_mut().find(|w| w.id == id) {
+            widget.height_dp = height_dp.clamp(60, 600);
+        }
+    }
+
+    pub fn reset_widgets(&mut self) {
+        self.widgets.clear();
+    }
+
     pub fn reset_favorites(&mut self) {
         self.favorites.clear();
         self.dock = vec![String::new(); DOCK_SLOTS];
@@ -363,6 +428,19 @@ impl LauncherState {
             "reset_tags" => self.reset_tags(),
             "reset_hidden" => self.reset_hidden(),
             "reset_all" => self.reset_all(),
+            "add_widget" => {
+                // arg1: id, arg2: provider and height joined by a
+                // newline, provider components never contain one.
+                let mut parts = arg2.splitn(2, '\n');
+                let provider = parts.next().unwrap_or("");
+                let height = parts.next().and_then(|h| h.parse().ok()).unwrap_or(160);
+                self.add_widget(arg1.parse().unwrap_or(0), provider, height);
+            }
+            "remove_widget" => self.remove_widget(arg1.parse().unwrap_or(0)),
+            "set_widget_height" => {
+                self.set_widget_height(arg1.parse().unwrap_or(0), arg2.parse().unwrap_or(160))
+            }
+            "reset_widgets" => self.reset_widgets(),
             "prune" => {
                 let keys: Vec<String> = arg1
                     .lines()
@@ -377,7 +455,7 @@ impl LauncherState {
 
     /// Answer a named query as tab-separated lines for the shell.
     /// Queries: favorites, dock, hidden, tags (name and item count),
-    /// assignments, names, settings.
+    /// assignments, names, settings, widgets.
     pub fn query(&self, what: &str) -> String {
         let mut out = String::new();
         match what {
@@ -421,6 +499,16 @@ impl LauncherState {
             "settings" => {
                 for (key, value) in &self.settings {
                     out.push_str(&format!("{}\t{}\n", escape(key), escape(value)));
+                }
+            }
+            "widgets" => {
+                for widget in &self.widgets {
+                    out.push_str(&format!(
+                        "{}\t{}\t{}\n",
+                        widget.id,
+                        escape(&widget.provider),
+                        widget.height_dp
+                    ));
                 }
             }
             _ => {}
@@ -520,6 +608,27 @@ mod tests {
         assert!(state.query("settings").contains("scrim\t50"));
         state.apply_op("unknown_op", KEY, "");
         assert!(state.is_favorite(KEY));
+    }
+
+    #[test]
+    fn widgets_roundtrip_and_ops() {
+        let mut state = LauncherState::default();
+        state.apply_op("add_widget", "7", "com.clock/com.clock.Widget\n180");
+        state.apply_op("add_widget", "9", "com.mail/com.mail.Widget\n9999");
+        state.apply_op("set_widget_height", "7", "240");
+        assert_eq!(state.widgets.len(), 2);
+        assert_eq!(state.widgets[0].height_dp, 240);
+        assert_eq!(state.widgets[1].height_dp, 600);
+        let parsed = LauncherState::parse(&state.serialize());
+        assert_eq!(parsed.widgets, state.widgets);
+        assert!(parsed
+            .query("widgets")
+            .contains("7\tcom.clock/com.clock.Widget\t240"));
+        let mut parsed = parsed;
+        parsed.apply_op("remove_widget", "7", "");
+        assert_eq!(parsed.widgets.len(), 1);
+        parsed.apply_op("add_widget", "0", "bad\n100");
+        assert_eq!(parsed.widgets.len(), 1);
     }
 
     #[test]

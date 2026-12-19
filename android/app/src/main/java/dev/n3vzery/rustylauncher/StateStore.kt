@@ -30,6 +30,8 @@ class StateStore(context: Context) {
         private set
     var settings: Map<String, String> = FALLBACK_SETTINGS
         private set
+    var widgets: List<WidgetRecord> = emptyList()
+        private set
 
     init {
         if (raw.isEmpty()) {
@@ -84,6 +86,15 @@ class StateStore(context: Context) {
         if (queried.isNotEmpty()) {
             settings = queried
         }
+        widgets = lines("widgets").mapNotNull { line ->
+            val parts = line.split("\t")
+            val id = parts.getOrNull(0)?.toIntOrNull()
+            if (parts.size == 3 && id != null) {
+                WidgetRecord(id, unescape(parts[1]), parts[2].toIntOrNull() ?: 160)
+            } else {
+                null
+            }
+        }
     }
 
     private fun lines(what: String): List<String> {
@@ -128,6 +139,8 @@ class StateStore(context: Context) {
             "show_labels" to "1",
             "scrim" to "35",
             "favorites_rows" to "2",
+            "icon_pack" to "",
+            "badges_enabled" to "0",
         )
     }
 }
